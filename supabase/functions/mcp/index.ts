@@ -63,6 +63,58 @@ async function upsertPerson(companyId: string, p: any) {
   if (error) throw new Error(error.message);
   return data.id as string;
 }
+async function findPerson(ref: string, companyRef?: string) {
+  const r = clean(ref);
+  if (!r) throw new Error("Say which person (their email or name).");
+  if (r.includes("@")) {
+    const { data } = await admin.from("people").select("*, companies(id,name)").ilike("email", r).maybeSingle();
+    if (data) return data;
+    throw new Error(`No one in HQ has the email ${r}. Add them with add_person first.`);
+  }
+  let q = admin.from("people").select("*, companies(id,name)").ilike("name", `%${r}%`).limit(10);
+  if (clean(companyRef)) q = q.eq("company_id", (await findCompany(companyRef!)).id);
+  const { data } = await q;
+  if (!data?.length) throw new Error(`No one in HQ matches "${r}"${clean(companyRef) ? " at that company" : ""}. Add them with add_person first.`);
+  const exact = data.filter((p: any) => (p.name || "").toLowerCase() === r.toLowerCase());
+  if (exact.length === 1 || data.length === 1) return exact[0] || data[0];
+  throw new Error(`"${r}" matches several people: ${data.map((p: any) => `${p.name}${p.companies ? " (" + p.companies.name + ")" : ""}`).join(", ")}. Use their email or name the company.`);
+}
+async function findSequence(ref: string) {
+  const { data } = await admin.from("sequences").select("*, sequence_steps(position,subject,body,wait_business_days)").is("archived_at", null).order("name");
+  const all = data || [];
+  const r = clean(ref).toLowerCase();
+  if (!r) throw new Error(`Say which sequence: ${all.map((s: any) => s.name).join(", ")}.`);
+  const exact = all.find((s: any) => s.name.toLowerCase() === r);
+  const hits = exact ? [exact] : all.filter((s: any) => s.name.toLowerCase().includes(r));
+  if (hits.length === 1) return hits[0];
+  throw new Error(hits.length ? `"${ref}" matches several sequences: ${hits.map((s: any) => s.name).join(", ")}. Use the full name.` : `No active sequence matches "${ref}". Sequences: ${all.map((s: any) => s.name).join(", ")}.`);
+}
+// When the first email will actually go out. outreach-run checks every 5 minutes; most sequences only send weekdays 9 to 5 Central.
+function firstSend(seq: any) {
+  if (!seq.sending_enabled) return { when: null, text: `Sending is turned off for ${seq.name}, so nothing goes out until someone switches it on in HQ (Outreach page).` };
+  const parts = (d: Date) => Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
+  const open = (d: Date) => { const p = parts(d); const h = Number(p.hour) % 24; return !["Sat", "Sun"].includes(p.weekday) && h >= 9 && h < 17; };
+  const now = new Date();
+  if (!seq.respect_window || open(now)) return { when: now, text: `The first email goes out within about 5 minutes.` };
+  let t = new Date(Math.ceil(now.getTime() / 9e5) * 9e5);
+  for (let i = 0; i < 24 * 4 * 8 && !open(t); i++) t = new Date(t.getTime() + 9e5);
+  return { when: t, text: `The first email goes out ${fmtWhen(t.toISOString())} Central, when the sending window opens (weekdays 9 to 5).` };
+}
+async function enroll(person: any, seqRef: string, by: string) {
+  if (!person.email) throw new Error(`${person.name} has no email, so they can't be added to a sequence.`);
+  const seq = await findSequence(seqRef);
+  const { data: prior } = await admin.from("enrollments").select("status, sequences(name)").eq("person_id", person.id);
+  const live = (prior || []).find((e: any) => e.status === "active");
+  if (live) throw new Error(`${person.name} is already active in ${live.sequences?.name}. Nothing changed.`);
+  const out = (prior || []).find((e: any) => e.status === "exited" || e.status === "replied");
+  if (out) throw new Error(`${person.name} ${out.status === "replied" ? "already replied to" : "unsubscribed from or bounced in"} ${out.sequences?.name}, so they weren't added again.`);
+  const { error } = await admin.from("enrollments").insert({ sequence_id: seq.id, person_id: person.id, enrolled_by: by });
+  if (error) throw new Error(error.message);
+  const first = [...(seq.sequence_steps || [])].sort((a: any, b: any) => a.position - b.position)[0];
+  const warn = first && /\{\{personal_note\}\}/.test(`${first.subject} ${first.body}`) && !clean(person.personal_opener)
+    ? ` Heads-up: the first email uses a personal opener and ${person.name} doesn't have one, so that line will be blank. Add one with update_person before it sends.` : "";
+  return `Added ${person.name}${person.companies ? " (" + person.companies.name + ")" : ""} to ${seq.name}. ${firstSend(seq).text}${warn}`;
+}
 async function dealOf(companyId: string) {
   const { data } = await admin.from("deals").select("*").eq("company_id", companyId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
   return data;
@@ -275,7 +327,8 @@ const TOOLS: Tool[] = [
     inputSchema: S({ name: str("Company name"), website: str("Website or domain"), address: str("Street address"), phone: str("Phone"), about: str("What they do"),
       contact_name: str("Main contact's name"), contact_email: str("Main contact's email"), contact_title: str("Main contact's title"), contact_phone: str("Main contact's phone"),
       stage: str("Deal stage. Omit for no deal.", { enum: STAGES.filter((x) => x !== "Lost") }), package: str("Package", { enum: PKGS }),
-      lead_source: str("Where they came from", { enum: SOURCES }), brought_in_by: str("Eric or Austin", { enum: ["Eric", "Austin"] }), next_step: str("Next step") }, ["name"]),
+      lead_source: str("Where they came from", { enum: SOURCES }), brought_in_by: str("Eric or Austin", { enum: ["Eric", "Austin"] }), next_step: str("Next step"),
+      contact_personal_opener: str("Personal first line for the contact's outreach (used as {{personal_note}})"), sequence: str("Outreach sequence to add the contact to right away, e.g. Cold Outreach (Austin)") }, ["name"]),
     run: async (a) => {
       const name = clean(a.name);
       const domain = clean(a.website).toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0] || null;
@@ -289,7 +342,8 @@ const TOOLS: Tool[] = [
       let personId: string | null = null;
       if (clean(a.contact_name) || clean(a.contact_email)) {
         personId = await upsertPerson(co.id, { name: a.contact_name, email: a.contact_email, title: a.contact_title, phone: a.contact_phone });
-        out.push(`Added ${clean(a.contact_name) || clean(a.contact_email)} as the contact.`);
+        if (clean(a.contact_personal_opener)) await admin.from("people").update({ personal_opener: clean(a.contact_personal_opener) }).eq("id", personId);
+        out.push(`Added ${clean(a.contact_name) || clean(a.contact_email)} as the contact${clean(a.contact_personal_opener) ? ", with their personal opener" : ""}.`);
       }
       if (a.stage) {
         const { data: deal, error: de } = await admin.from("deals").insert({ name, company_id: co.id, stage: a.stage, package: a.package || "Undecided", lead_source: a.lead_source || null, brought_in_by: a.brought_in_by || null, next_step: clean(a.next_step) || null, times_contacted: 0, created_by: BY }).select("id").single();
@@ -297,19 +351,70 @@ const TOOLS: Tool[] = [
         if (personId) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: personId });
         out.push(`Deal started in ${a.stage}.`);
       }
+      if (clean(a.sequence)) {
+        if (!personId) out.push("Not added to a sequence: there's no contact with an email.");
+        else { const { data: pe } = await admin.from("people").select("*, companies(id,name)").eq("id", personId).single(); out.push(await enroll(pe, a.sequence, a.brought_in_by || BY)); }
+      }
       return `${out.join(" ")} ${coUrl(co.id)}`;
     },
   },
   {
+    name: "update_company", title: "Update a company", annotations: RW,
+    description: "Change details on a company that's already in HQ: address, phone, website, area, description or social links. Only the fields you pass change.",
+    inputSchema: S({ company: str("Company name or id"), name: str("New company name"), website: str("Website or domain"), address: str("Street address"), phone: str("Phone"), area: str("City or area, e.g. Gretna, NE"), about: str("What they do"),
+      instagram: str("Instagram link"), facebook: str("Facebook link"), tiktok: str("TikTok link"), linkedin: str("LinkedIn link"), youtube: str("YouTube link") }, ["company"]),
+    run: async (a) => {
+      const co = await findCompany(a.company);
+      const map: Record<string, string> = { name: "name", website: "domain", address: "address", phone: "phone", area: "location", about: "description", instagram: "instagram", facebook: "facebook", tiktok: "tiktok", linkedin: "linkedin", youtube: "youtube" };
+      const patch: any = {};
+      for (const [k, col] of Object.entries(map)) if (a[k] !== undefined) patch[col] = clean(a[k]) || null;
+      if (patch.domain) patch.domain = patch.domain.toLowerCase().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+      if (!Object.keys(patch).length) return "Nothing to change.";
+      const { error } = await admin.from("companies").update(patch).eq("id", co.id);
+      if (error) throw new Error(error.message);
+      return `Updated ${co.name}: ${Object.keys(patch).map((k) => k === "domain" ? "website" : k === "location" ? "area" : k === "description" ? "about" : k).join(", ")}. ${coUrl(co.id)}`;
+    },
+  },
+  {
+    name: "update_person", title: "Update a person", annotations: RW,
+    description: "Change a contact's details, including their personal opener for outreach. Find them by email, or by name (add the company if the name is common). Only the fields you pass change.",
+    inputSchema: S({ person: str("Their email or name"), company: str("Company name, to tell apart people with the same name"), name: str("New full name"), email: str("New email"), title: str("Job title"), phone: str("Phone"),
+      personal_opener: str("Personal first line for outreach (used as {{personal_note}} in the first email). Empty clears it.") }, ["person"]),
+    run: async (a) => {
+      const pe = await findPerson(a.person, a.company);
+      const patch: any = {};
+      for (const k of ["name", "email", "title", "phone", "personal_opener"]) if (a[k] !== undefined) patch[k] = k === "email" ? (clean(a[k]).toLowerCase() || null) : (clean(a[k]) || null);
+      if (!Object.keys(patch).length) return "Nothing to change.";
+      const { error } = await admin.from("people").update(patch).eq("id", pe.id);
+      if (error) throw new Error(error.message);
+      return `Updated ${patch.name || pe.name}${pe.companies ? " (" + pe.companies.name + ")" : ""}: ${Object.keys(patch).map((k) => k.replace("_", " ")).join(", ")}.${pe.company_id ? " " + coUrl(pe.company_id) : ""}`;
+    },
+  },
+  {
+    name: "enroll_in_sequence", title: "Add to an outreach sequence", annotations: RW,
+    description: "Add a person to a cold outreach sequence. Tells you when their first email will actually go out (or that sending is off). Won't add someone who's already in a sequence, replied before, or unsubscribed. Use outreach_status to see sequence names.",
+    inputSchema: S({ person: str("Their email or name"), company: str("Company name, to tell apart people with the same name"), sequence: str("Sequence name, e.g. Cold Outreach (Austin)"),
+      personal_opener: str("Optional: save a personal first line for them before adding"), requested_by: str("Who asked", { enum: ["Eric", "Austin"] }) }, ["person", "sequence"]),
+    run: async (a) => {
+      let pe = await findPerson(a.person, a.company);
+      if (clean(a.personal_opener)) { await admin.from("people").update({ personal_opener: clean(a.personal_opener) }).eq("id", pe.id); pe = { ...pe, personal_opener: clean(a.personal_opener) }; }
+      return await enroll(pe, a.sequence, a.requested_by || BY);
+    },
+  },
+  {
     name: "add_person", title: "Add a person", annotations: RW,
-    description: "Add a contact to a company that's already in HQ (or update their details if the email already exists).",
-    inputSchema: S({ company: str("Company name or id"), name: str("Full name"), email: str("Email"), title: str("Job title"), phone: str("Phone") }, ["company", "name"]),
+    description: "Add a contact to a company that's already in HQ (or update their details if the email already exists). Can also save their personal opener and add them to an outreach sequence in the same step.",
+    inputSchema: S({ company: str("Company name or id"), name: str("Full name"), email: str("Email"), title: str("Job title"), phone: str("Phone"),
+      personal_opener: str("A personal first line for outreach (used as {{personal_note}} in the first email)"), sequence: str("Outreach sequence to add them to, e.g. Cold Outreach (Austin)"), requested_by: str("Who asked", { enum: ["Eric", "Austin"] }) }, ["company", "name"]),
     run: async (a) => {
       const co = await findCompany(a.company);
       const id = await upsertPerson(co.id, a);
+      if (clean(a.personal_opener)) await admin.from("people").update({ personal_opener: clean(a.personal_opener) }).eq("id", id);
       const deal = await dealOf(co.id);
       if (deal) { const { data: link } = await admin.from("deal_people").select("person_id").eq("deal_id", deal.id).eq("person_id", id).maybeSingle(); if (!link) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: id }); }
-      return `Added ${clean(a.name)} to ${co.name}. ${coUrl(co.id)}`;
+      let msg = `Added ${clean(a.name)} to ${co.name}${clean(a.personal_opener) ? " with their personal opener" : ""}. ${coUrl(co.id)}`;
+      if (clean(a.sequence)) { const { data: pe } = await admin.from("people").select("*, companies(id,name)").eq("id", id).single(); msg += " " + await enroll(pe, a.sequence, a.requested_by || BY); }
+      return msg;
     },
   },
   {
@@ -333,7 +438,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
+const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
 
 // ---------- JSON-RPC ----------
 async function handle(msg: any) {
@@ -342,7 +447,7 @@ async function handle(msg: any) {
   const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   try {
-    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.2.0" }, instructions: INSTRUCTIONS });
+    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.3.0" }, instructions: INSTRUCTIONS });
     if (method === "ping") return ok({});
     if (method === "tools/list") return ok({ tools: TOOLS.map(({ run, ...t }) => t) });
     if (method === "resources/list") return ok({ resources: [] });
