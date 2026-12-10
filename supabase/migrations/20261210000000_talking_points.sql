@@ -28,7 +28,7 @@ insert into public.talking_points (section, title, position, body) values
 - One revision round each.
 - Extra edits are $150 each for package partners.$t$),
 ('Starter: $2,000/mo (you post)', '15 edited photos', 130, $t$**Say it:** "Fifteen professionally edited photos you can use for posts, your website or ads."$t$),
-('Starter: $2,000/mo (you post)', 'Scripts and shot list', 140, $t$**Say it:** "Nothing is improvised. Every video is scripted and every shot is planned before we show up, so the shoot is fast and your time isn't wasted."$t$),
+('Starter: $2,000/mo (you post)', 'Scripts and shot list', 140, $t$**Say it:** "We plan every shoot with you. If a video needs a script, we write it. If it's your story or a day in the life, we keep it natural and come with a shot list so nothing gets missed. We bring the ideas too, whether that's a trend worth jumping on or something original."$t$),
 ('Starter: $2,000/mo (you post)', 'Captions for every post', 150, $t$**Say it:** "We write the caption for every piece, in your voice."$t$),
 ('Starter: $2,000/mo (you post)', 'Suggested post dates', 160, $t$**Say it:** "We give you a simple schedule of what to post when, so the month is spread out instead of dumped all at once."$t$),
 ('Starter: $2,000/mo (you post)', 'Delivered ready to post', 170, $t$**Say it:** "Everything lands in a shared folder by the 1st. You open it and post."$t$),
@@ -63,7 +63,7 @@ insert into public.talking_points (section, title, position, body) values
 - Not included: writing big pieces from scratch (press releases, brochures, website copy). Those are quoted.$t$),
 
 ('Every partnership', 'Delivery by the 1st and fixed deliverables', 410, $t$**Say it:** "You always know what you're getting and when. Everything for the month is delivered by the 1st."$t$),
-('Every partnership', 'One revision round per piece', 420, $t$**Say it:** "Each piece gets a round of changes. Scripts are approved before we shoot, so we rarely need more."$t$),
+('Every partnership', 'One revision round per piece', 420, $t$**Say it:** "Each piece gets a round of changes. We agree on the plan before we shoot, so we rarely need more."$t$),
 ('Every partnership', 'You own every file', 430, $t$**Say it:** "Everything we make is yours to keep and use anywhere, even if we stop working together."$t$),
 ('Every partnership', 'Three-month initial commitment', 440, $t$**Say it:** "Consistent content takes a couple of months to build momentum, so we start with three months to give it a real shot."$t$),
 
