@@ -43,7 +43,7 @@ insert into public.talking_points (section, title, position, body) values
 
 ('Full: $6,000/mo (we run it)', '6 to 8-hour monthly shoot', 310, $t$**Say it:** "Basically a full production day every month."
 
-- Covers the Omaha metro. Shoots in other cities are quoted separately.$t$),
+- Covers the Omaha metro. Shoots outside the Omaha metro are quoted separately.$t$),
 ('Full: $6,000/mo (we run it)', 'Videos scoped to your monthly plan', 320, $t$**Say it:** "We don't promise a fixed number, because one month might be a lot of quick clips and another might be fewer, bigger pieces like a customer story. We plan it with you each month based on what the campaign needs."$t$),
 ('Full: $6,000/mo (we run it)', 'Full photo library', 330, $t$**Say it:** "Every usable photo from the shoot, edited. Not just a handful."$t$),
 ('Full: $6,000/mo (we run it)', 'Quarterly campaign planning', 340, $t$**Say it:** "Every three months we sit down with you and pick one or two big pushes for the next quarter. Each one gets a clear goal, the content we'll make for it and the ads behind it. Then every month's shoot and posts are built around that plan."
