@@ -64,7 +64,8 @@ const ICON = {
   delivery: '<rect x="3" y="6" width="18" height="14" rx="2"/><path d="M3 10h18M7 6l2-3M12 6l2-3M17 6l2-3"/>',
   reports: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   mileage: '<path d="M3 17v-4.5l2-5.1A2 2 0 0 1 6.9 6h10.2a2 2 0 0 1 1.9 1.4l2 5.1V17a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1zM3 12.5h18M6 18v2M18 18v2M7 15h.01M17 15h.01"/>',
-  schedule: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>'
+  schedule: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
+  talk: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 10.5h7M8.5 13.5h4.5"/>'
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -193,7 +194,7 @@ function setPassword(lead = '') {
 }
 
 /* ---------- shell ---------- */
-const NAV = [['home','Home','#/'],['deals','Deals','#/deals'],['companies','Companies','#/companies'],['people','People','#/people'],['outreach','Outreach','#/outreach'],['delivery','Delivery','#/delivery'],['schedule','Schedule','#/schedule'],['mileage','Mileage','#/mileage'],['tasks','Tasks','#/tasks'],['reports','Reports','#/reports']];
+const NAV = [['home','Home','#/'],['deals','Deals','#/deals'],['companies','Companies','#/companies'],['people','People','#/people'],['outreach','Outreach','#/outreach'],['delivery','Delivery','#/delivery'],['schedule','Schedule','#/schedule'],['mileage','Mileage','#/mileage'],['tasks','Tasks','#/tasks'],['reports','Reports','#/reports'],['talk','Talking points','#/talking-points']];
 const TABS = [['home','Home','#/'],['deals','Deals','#/deals'],['companies','Companies','#/companies'],['people','People','#/people'],['outreach','Outreach','#/outreach']];
 function setTitle(t) { $$('.top h1, .mtop h1').forEach(h => h.textContent = t); document.title = t + ' · HQ'; }
 function shell(active, title, actions = '', onAdd = null) {
@@ -205,7 +206,7 @@ function shell(active, title, actions = '', onAdd = null) {
     <button class="ib" id="msearch" aria-label="Search">${icon('search')}</button>
     ${onAdd ? `<button class="ib pri" id="madd" aria-label="Add"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></button>` : ''}
   </header>
-  <nav class="tabbar">${TABS.map(([k, l, h]) => `<a href="${h}" class="${k === active || (['tasks','schedule','delivery','mileage','reports'].includes(active) && k === 'home') ? 'on' : ''}">${icon(k)}${l}</a>`).join('')}</nav>
+  <nav class="tabbar">${TABS.map(([k, l, h]) => `<a href="${h}" class="${k === active || (['tasks','schedule','delivery','mileage','reports','talk'].includes(active) && k === 'home') ? 'on' : ''}">${icon(k)}${l}</a>`).join('')}</nav>
   <div class="shell">
     <aside class="side">
       <div class="brand"><span style="color:var(--sage);display:flex">${MARK}</span><b>STORYGRAIN</b><span>HQ</span></div>
@@ -264,6 +265,7 @@ async function route() {
     if (a === 'delivery') return delivery(b);
     if (a === 'mileage') return mileage();
     if (a === 'reports') return reports();
+    if (a === 'talking-points') return talkingPoints();
     return home();
   } catch (e) { console.error(e); }
 }
@@ -309,7 +311,7 @@ async function home() {
         <p class="muted" style="font-size:12.5px;margin:10px 0 0">Only sequences switched on actually send.</p></div>
     </div>
   </div>`;
-  v.insertAdjacentHTML('afterbegin', `<div class="only-m qgrid">${[['schedule','Schedule'],['delivery','Delivery'],['mileage','Mileage'],['tasks','Tasks'],['reports','Reports']].map(([k, l]) => `<a class="btn ghost" href="#/${k}">${icon(k)} ${l}</a>`).join('')}</div>`);
+  v.insertAdjacentHTML('afterbegin', `<div class="only-m qgrid">${[['schedule','Schedule'],['delivery','Delivery'],['mileage','Mileage'],['tasks','Tasks'],['reports','Reports'],['talking-points','Talking points','talk']].map(([k, l, ic]) => `<a class="btn ghost" href="#/${k}">${icon(ic || k)} ${l}</a>`).join('')}</div>`);
   v.insertAdjacentHTML('beforeend', `<p class="only-m" style="text-align:center;margin:24px 0 0;font-size:13px"><button class="link" id="hpw">Set password</button> · <button class="link" id="hso">Sign out</button></p>`);
   $('#hpw', v).onclick = setPassword; $('#hso', v).onclick = () => sb.auth.signOut();
   bindGo(v); bindTaskChecks(v); bindInbound(v, home); bindOwed(v, owed, home);
@@ -1282,6 +1284,57 @@ async function tripForm(pre = {}, onDone) {
 const PKG_PRICE = { Starter: 2000, Standard: 3500, Full: 6000 };
 const dealValue = (d) => Number(d.value) || PKG_PRICE[d.package] || 0;
 const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
+/* ---------- talking points ---------- */
+// How to explain each package bullet and the ad spend rules. Editable by the team.
+async function talkingPoints() {
+  const v = shell('talk', 'Talking points', `<button class="btn" id="tpadd">+ Add</button>`, () => tpEdit({}, rows));
+  let rows = await q(sb.from('talking_points').select('*').order('position').order('title'));
+  if (!v.isConnected) return;
+  $('#tpadd').onclick = () => tpEdit({}, rows);
+  const draw = (term = '') => {
+    const t = term.toLowerCase().trim();
+    const hit = rows.filter(r => !t || [r.section, r.title, r.body].join(' ').toLowerCase().includes(t));
+    const secs = [...new Set(hit.map(r => r.section))];
+    $('#tpl', v).innerHTML = secs.map(sec => `<div class="card" style="margin-bottom:14px"><h2>${esc(sec)}<span class="mono">${hit.filter(r => r.section === sec).length}</span></h2>
+      ${hit.filter(r => r.section === sec).map(r => `<details class="note tp"${t ? ' open' : ''}><summary style="cursor:pointer;list-style:none;display:flex;gap:10px;align-items:baseline"><h4 style="margin:0;flex:1">${esc(r.title)}</h4><button class="link nedit" data-tp="${r.id}" style="font-size:12.5px">Edit</button></summary><div class="md" style="margin-top:6px">${md(r.body)}</div></details>`).join('')}</div>`).join('')
+      || '<div class="empty">Nothing matches.</div>';
+    $$('[data-tp]', v).forEach(b => b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); tpEdit(rows.find(r => r.id === b.dataset.tp), rows); });
+  };
+  v.innerHTML = `<div class="toolbar"><input id="tpf" placeholder="Search talking points" style="width:280px">
+    <button class="link" id="tpall">Open all</button><button class="link" id="tpnone">Close all</button></div><div id="tpl"></div>`;
+  $('#tpf', v).oninput = (e) => draw(e.target.value);
+  $('#tpall', v).onclick = () => $$('details.tp', v).forEach(d => d.open = true);
+  $('#tpnone', v).onclick = () => $$('details.tp', v).forEach(d => d.open = false);
+  draw();
+}
+function tpEdit(r, rows) {
+  const secs = [...new Set((rows || []).map(x => x.section))];
+  modal(`<h2>${r.id ? 'Edit talking point' : 'New talking point'}</h2>
+    <label>Section</label><input class="input" id="tp-s" list="tp-secs" value="${esc(r.section || '')}" placeholder="e.g. Full: $6,000/mo (we run it)"><datalist id="tp-secs">${secs.map(x => `<option value="${esc(x)}">`).join('')}</datalist>
+    <label>Point</label><input class="input" id="tp-t" value="${esc(r.title || '')}">
+    <label>How to say it</label><textarea id="tp-b" style="min-height:220px" placeholder="**Say it:** &quot;...&quot;&#10;&#10;- detail">${esc(r.body || '')}</textarea>
+    <div class="act" style="justify-content:space-between">${r.id ? '<button class="btn danger" id="tp-d">Delete</button>' : '<span></span>'}
+    <span style="display:flex;gap:8px"><button class="btn ghost" id="tp-x">Cancel</button><button class="btn" id="tp-ok">Save</button></span></div>`, (s) => {
+    $('#tp-x', s).onclick = () => s.remove();
+    $('#tp-ok', s).onclick = async () => {
+      const row = { section: $('#tp-s', s).value.trim(), title: $('#tp-t', s).value.trim(), body: $('#tp-b', s).value, updated_at: new Date().toISOString(), updated_by: me() };
+      if (!row.section || !row.title) return toast('Add a section and a point');
+      if (r.id) await q(sb.from('talking_points').update(row).eq('id', r.id));
+      else {
+        const inSec = (rows || []).filter(x => x.section === row.section);
+        row.position = inSec.length ? Math.max(...inSec.map(x => x.position)) + 1 : Math.max(0, ...(rows || []).map(x => x.position)) + 100;
+        await q(sb.from('talking_points').insert(row));
+      }
+      s.remove(); toast('Saved'); talkingPoints();
+    };
+    if (r.id) $('#tp-d', s).onclick = async () => {
+      if (!confirmBox(`Delete "${r.title}"? This can't be undone.`)) return;
+      await q(sb.from('talking_points').delete().eq('id', r.id));
+      s.remove(); toast('Deleted'); talkingPoints();
+    };
+  });
+}
+
 async function reports() {
   const v = shell('reports', 'Reports');
   const range = sessionStorage.getItem('repRange') || '90';
