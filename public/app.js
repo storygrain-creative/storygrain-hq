@@ -471,9 +471,30 @@ function notesCard(notes, link) {
       <div style="margin-top:10px"><input class="input" id="nt" placeholder="Title" style="width:100%;margin-bottom:8px">
       <textarea class="input" id="nb" placeholder="What happened? Markdown works." style="width:100%;min-height:110px"></textarea>
       <button class="btn sm" id="ns" data-link='${esc(JSON.stringify(link))}' style="margin-top:8px">Save note</button></div></details>
-    ${notes.map(n => `<div class="note"><h4>${esc(n.title)}</h4><div class="mono muted" style="font-size:10.5px">${fmtDateLong(n.created_at)}</div><div class="md">${md(n.body)}</div></div>`).join('') || '<div class="empty">No notes yet.</div>'}</div>`;
+    ${notes.map(n => (NOTES[n.id] = n, `<div class="note"><h4>${esc(n.title)}</h4><div class="mono muted" style="font-size:10.5px">${fmtDateLong(n.created_at)} · <button class="link nedit" data-note="${n.id}" style="font:inherit;letter-spacing:inherit;text-transform:inherit">Edit</button></div><div class="md">${md(n.body)}</div></div>`)).join('') || '<div class="empty">No notes yet.</div>'}</div>`;
+}
+const NOTES = {};
+function editNote(n, reload) {
+  modal(`<h2>Edit note</h2>
+    <label>Title</label><input class="input" id="en-t" value="${esc(n.title || '')}">
+    <label>Note</label><textarea id="en-b" style="min-height:220px">${esc(n.body || '')}</textarea>
+    <div class="act" style="justify-content:space-between"><button class="btn danger" id="en-d">Delete</button>
+    <span style="display:flex;gap:8px"><button class="btn ghost" id="en-x">Cancel</button><button class="btn" id="en-s">Save</button></span></div>`, (s) => {
+    $('#en-x', s).onclick = () => s.remove();
+    $('#en-s', s).onclick = async () => {
+      const title = $('#en-t', s).value.trim(); if (!title) return toast('Give the note a title');
+      await q(sb.from('notes').update({ title, body: $('#en-b', s).value }).eq('id', n.id));
+      s.remove(); toast('Note updated'); reload();
+    };
+    $('#en-d', s).onclick = async () => {
+      if (!confirmBox(`Delete "${n.title}"? This can't be undone.`)) return;
+      await q(sb.from('notes').delete().eq('id', n.id));
+      s.remove(); toast('Note deleted'); reload();
+    };
+  });
 }
 function bindNotes(v, reload) {
+  $$('.nedit', v).forEach(x => x.onclick = (e) => { e.preventDefault(); e.stopPropagation(); const n = NOTES[x.dataset.note]; if (n) editNote(n, reload); });
   const b = $('#ns', v); if (!b) return;
   b.onclick = async () => {
     const title = $('#nt', v).value.trim(); if (!title) return toast('Give the note a title');
@@ -634,7 +655,7 @@ async function companyPage(id) {
 const TOUCHES = ['Call', 'Text', 'In person', 'Social DM', 'Voicemail', 'Other'];
 function activityCard({ notes, mails, hist, books, items, trips }, link) {
   const ev = [];
-  notes.forEach(n => ev.push({ at: n.created_at, kind: TOUCHES.includes(n.title) ? 'Touch' : 'Note', title: n.title, body: md(n.body || ''), who: n.created_by }));
+  notes.forEach(n => { NOTES[n.id] = n; ev.push({ at: n.created_at, kind: TOUCHES.includes(n.title) ? 'Touch' : 'Note', title: n.title, body: md(n.body || ''), who: n.created_by, noteId: n.id }); });
   mails.forEach(m => ev.push({ at: m.sent_at, kind: m.direction === 'received' ? 'Email in' : 'Email out', title: m.subject || '(no subject)', href: gmailLink(m.gmail_thread_id),
     sub: (m.people ? m.people.name + ' · ' : '') + (m.snippet || '') + (m.source === 'outreach' ? ' · outreach' : '') }));
   hist.forEach(h => ev.push({ at: h.changed_at, kind: 'Stage', title: h.from_stage ? `${h.from_stage} → ${h.to_stage}` : (h.changed_by === 'Imported' ? `Imported at ${h.to_stage}` : `Started at ${h.to_stage}`), stage: h.to_stage, sub: h.note || '', who: h.changed_by === 'Imported' ? '' : h.changed_by }));
@@ -651,7 +672,7 @@ function activityCard({ notes, mails, hist, books, items, trips }, link) {
       <button class="btn sm" id="ns" data-link='${esc(JSON.stringify(link))}' style="margin-top:8px">Save note</button></div></details>
     <div class="tlist">${ev.map((e, i) => `<div class="tli${i >= LIM ? ' hide' : ''}"><span class="tk k-${e.kind.replace(/\W/g, '')}"${e.stage ? ` style="--sc:${STAGE_COLOR[e.stage]}"` : ''}>${esc(e.kind)}</span>
       <div class="tb">${e.href ? `<a href="${e.href}" target="_blank" rel="noopener"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}
-      <div class="mono muted tm">${fmtDateLong(e.at)}${e.who ? ' · ' + esc(e.who) : ''}</div>
+      <div class="mono muted tm">${fmtDateLong(e.at)}${e.who ? ' · ' + esc(e.who) : ''}${e.noteId ? ` · <button class="link nedit" data-note="${e.noteId}" style="font:inherit;letter-spacing:inherit;text-transform:inherit">Edit</button>` : ''}</div>
       ${e.body ? `<div class="md">${e.body}</div>` : e.sub ? `<div class="muted ts">${esc(e.sub)}</div>` : ''}</div></div>`).join('') || '<div class="empty">Nothing yet.</div>'}</div>
     ${ev.length > LIM ? `<button class="link" id="tlmore" style="margin-top:8px">Show all ${ev.length}</button>` : ''}</div>`;
 }
