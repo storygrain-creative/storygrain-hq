@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meet with Storygrain</title>
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#2D3A33">
+<link rel="icon" href="/icon-192.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Schibsted+Grotesk:wght@400;500;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--forest:#2D3A33;--sage:#A9B59B;--cream:#F1EDE6;--card:#F8F5EF;--tint:#E6E1D6;--line:#D9D3C7;--muted:#5B625C;--ink:#1C1F1D;--error:#9B3B2E;--ease:cubic-bezier(.2,.7,.2,1)}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Schibsted Grotesk",system-ui,sans-serif;background:var(--cream);color:var(--ink);-webkit-font-smoothing:antialiased}
+.hero{background:var(--forest);color:var(--cream);padding:calc(36px + env(safe-area-inset-top)) 22px 64px;position:relative;overflow:hidden}
+.hero::before{content:"";position:absolute;inset:-50%;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='.08'/%3E%3C/svg%3E");pointer-events:none}
+.wrap{max-width:620px;margin:0 auto;position:relative}
+.mark{width:28px;height:56px;color:var(--sage)}
+.eyebrow{font-family:"IBM Plex Mono",monospace;font-size:11px;letter-spacing:.14em;text-transform:uppercase;color:var(--sage);margin:22px 0 8px}
+h1{font-size:clamp(28px,7vw,40px);font-weight:800;margin:0;letter-spacing:-.01em;line-height:1.08}
+.hero p{color:#c9cfc3;margin:12px 0 0;max-width:460px;line-height:1.5}
+main{max-width:620px;margin:-36px auto 0;padding:0 14px calc(40px + env(safe-area-inset-bottom));position:relative}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:20px 18px;box-shadow:0 20px 50px -35px rgba(28,31,29,.5)}
+.days{display:flex;gap:8px;overflow-x:auto;padding:2px 2px 10px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+.day{flex:none;scroll-snap-align:start;border:1px solid var(--line);background:#fffdf9;border-radius:12px;padding:10px 12px;min-width:70px;text-align:center;cursor:pointer;transition:all .2s var(--ease);font:inherit}
+.day b{display:block;font-size:20px;font-weight:800}
+.day span{font-family:"IBM Plex Mono",monospace;font-size:10.5px;letter-spacing:.1em;text-transform:uppercase;color:var(--muted)}
+.day.on{background:var(--forest);border-color:var(--forest);color:var(--cream)}
+.day.on span{color:var(--sage)}
+.times{display:grid;grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px;margin-top:14px}
+.time{border:1px solid var(--forest);background:transparent;color:var(--forest);border-radius:10px;padding:12px 6px;font:inherit;font-weight:600;cursor:pointer;transition:all .15s var(--ease)}
+.time:hover,.time.on{background:var(--forest);color:var(--cream)}
+label{display:block;font-size:13px;font-weight:600;margin:14px 0 5px}
+input,textarea{width:100%;font:inherit;font-size:16px;background:#fffdf9;border:1px solid var(--line);border-radius:10px;padding:12px;color:var(--ink);outline:none}
+input:focus,textarea:focus{border-color:var(--forest);box-shadow:0 0 0 3px rgba(45,58,51,.12)}
+textarea{min-height:80px;resize:vertical}
+.btn{width:100%;margin-top:18px;border:0;background:var(--forest);color:var(--cream);font:inherit;font-weight:700;font-size:16px;padding:15px;border-radius:12px;cursor:pointer}
+.btn[disabled]{opacity:.5}
+.picked{display:flex;justify-content:space-between;align-items:center;background:var(--tint);border-radius:10px;padding:10px 12px;margin-top:18px;font-weight:600}
+.picked button{background:none;border:0;color:var(--forest);text-decoration:underline;font:inherit;cursor:pointer}
+.msg{color:var(--error);font-size:14px;margin-top:10px}
+.muted{color:var(--muted)}
+.done{text-align:center;padding:12px 4px}
+.done .check{width:56px;height:56px;border-radius:50%;background:var(--sage);color:var(--forest);display:grid;place-items:center;margin:0 auto 14px;font-size:28px;animation:pop .5s var(--ease)}
+@keyframes pop{from{transform:scale(.4);opacity:0}to{transform:none;opacity:1}}
+.foot{text-align:center;font-size:13px;color:var(--muted);margin-top:22px}
+.foot a{color:var(--forest)}
+.skel{height:90px;border-radius:12px;background:linear-gradient(90deg,var(--tint),#efeae1,var(--tint));background-size:200% 100%;animation:sh 1.2s infinite}
+@keyframes sh{to{background-position:-200% 0}}
+.ghostb{background:transparent!important;color:var(--forest,#2D3A33)!important;border:1.5px solid currentColor!important}
+</style>
+</head>
+<body>
+<section class="hero"><div class="wrap">
+  <svg class="mark" viewBox="0 0 232.42 460" aria-hidden="true"><path fill="currentColor" transform="translate(-33.213,-14.812) scale(0.96216)" d="M68.576,261.172C61.111,268.260 65.241,339.837 116.769,374.726C162.169,405.465 186.120,404.395 229.743,462.306C256.833,407.864 221.798,348.760 164.206,317.936C137.459,303.622 113.824,290.711 68.576,261.172ZM80.337,149.884C63.739,236.819 144.836,274.809 159.068,283.302C195.333,304.945 203.330,307.549 237.235,349.430C257.868,304.022 236.383,242.703 178.347,208.503C151.943,192.944 132.535,183.903 80.337,149.884ZM146.998,46.574C127.227,69.474 131.690,119.294 143.882,139.612C167.914,179.664 190.372,173.255 236.967,231.032C248.031,217.300 245.006,178.319 233.134,153.162C212.217,108.838 172.708,106.866 146.998,46.574Z"/></svg>
+  <div class="eyebrow" id="eb">Storygrain Creative</div>
+  <h1 id="h">Pick a time to meet</h1>
+  <p id="sub">Eric and Austin will come to you. Choose a time that works and we'll send a calendar invite.</p>
+</div></section>
+<main><div class="card" id="c"><div class="skel"></div></div>
+<p class="foot">Nothing fits? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a> and we'll find a time.</p></main>
+<script>
+const API = 'https://trbophwlffilglnqtgua.supabase.co/functions/v1/booking';
+const parts = location.pathname.split('/').filter(Boolean);
+const mTok = parts[1] === 'm' ? parts[2] : new URLSearchParams(location.search).get('m');
+const t = mTok ? null : (parts.pop() !== 'book.html' ? location.pathname.split('/').filter(Boolean).pop() : new URLSearchParams(location.search).get('t'));
+const c = document.getElementById('c');
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, x => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[x]));
+const TZ = 'America/Chicago';
+const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
+const timeLbl = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
+const longLbl = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+let data, day, slot;
+
+async function load() {
+  try { const r = await fetch(API + '?t=' + encodeURIComponent(t || '')); data = await r.json(); if (!r.ok) throw new Error(data.error); }
+  catch (e) { c.innerHTML = `<p style="margin:0">${esc(e.message || 'This link isn\'t working.')}</p>`; return; }
+  if (data.company) { document.getElementById('eb').textContent = 'Storygrain × ' + data.company; }
+  document.getElementById('sub').textContent = `A ${data.duration}-minute meeting. Eric and Austin will come to you. Times are Central.`;
+  if (!data.slots.length) { c.innerHTML = `<p style="margin:0">We don't have open times right now. Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a> and we'll find one.</p>`; return; }
+  day = dayKey(data.slots[0]); draw();
+}
+function draw() {
+  const days = [...new Set(data.slots.map(dayKey))];
+  const todays = data.slots.filter(s => dayKey(s) === day);
+  c.innerHTML = `
+    <div class="days" role="tablist">${days.map(d => { const dt = new Date(d + 'T12:00:00'); return `<button class="day ${d === day ? 'on' : ''}" data-d="${d}" role="tab"><span>${dt.toLocaleDateString('en-US', { weekday: 'short' })}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })}</span></button>`; }).join('')}</div>
+    ${slot ? `<div class="picked"><span>${esc(longLbl(slot))}</span><button id="chg">Change</button></div>
+      <form id="f">
+        <label for="n">Your name</label><input id="n" required autocomplete="name" value="${esc(data.name || '')}">
+        <label for="e">Email</label><input id="e" type="email" required autocomplete="email" value="${esc(data.email || '')}">
+        <label for="p">Phone (optional)</label><input id="p" type="tel" autocomplete="tel">
+        <label for="a">Where should we meet?</label><input id="a" placeholder="Your business address" autocomplete="street-address" required>
+        <label for="o">Anything we should know? (optional)</label><textarea id="o"></textarea>
+        <button class="btn" id="go">Book this time</button><div class="msg" id="m"></div>
+      </form>`
+      : `<div class="times">${todays.map(s => `<button class="time" data-s="${s}">${timeLbl(s)}</button>`).join('')}</div>`}`;
+  c.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { day = b.dataset.d; slot = null; draw(); });
+  c.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { slot = b.dataset.s; draw(); c.querySelector('#n').focus(); });
+  if (slot) {
+    c.querySelector('#chg').onclick = () => { slot = null; draw(); };
+    c.querySelector('#f').onsubmit = async (e) => {
+      e.preventDefault(); const go = c.querySelector('#go'); go.disabled = true; go.textContent = 'Booking…';
+      const body = { t, start: slot, name: c.querySelector('#n').value, email: c.querySelector('#e').value, phone: c.querySelector('#p').value, address: c.querySelector('#a').value, notes: c.querySelector('#o').value };
+      const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok) { c.querySelector('#m').textContent = j.error; go.disabled = false; go.textContent = 'Book this time'; if (r.status === 409) { slot = null; load(); } return; }
+      c.innerHTML = `<div class="done"><div class="check">✓</div><h2 style="margin:0 0 6px">You're booked</h2><p class="muted" style="margin:0">${esc(j.when)} Central. A calendar invite is on its way to ${esc(body.email)}.</p><p class="muted">Need to change it? <a href="${esc(j.manage)}">Reschedule or cancel</a>. The link is in your invite too.</p><p class="muted">See you soon,<br>Eric &amp; Austin</p></div>`;
+      document.getElementById('h').textContent = 'See you soon';
+    };
+  }
+}
+async function manage() {
+  document.getElementById('h').textContent = 'Your meeting';
+  let r, d;
+  try { r = await fetch(API + '?m=' + encodeURIComponent(mTok)); d = await r.json(); if (!r.ok) throw new Error(d.error); }
+  catch (e) { c.innerHTML = `<p style="margin:0">${esc(e.message || 'We couldn\'t find that meeting.')}</p>`; return; }
+  if (d.company) document.getElementById('eb').textContent = 'Storygrain × ' + d.company;
+  const past = new Date(d.starts_at) < new Date();
+  if (d.status !== 'booked') { document.getElementById('sub').textContent = ''; c.innerHTML = `<p style="margin:0">This meeting was cancelled. Want to find a new time? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a>.</p>`; return; }
+  document.getElementById('sub').textContent = past ? 'This meeting already happened.' : 'Need a different time? Pick one below, or cancel.';
+  const card = `<div class="picked"><span>${esc(d.when)} Central${d.address ? ' · ' + esc(d.address) : ''}</span></div>`;
+  if (past) { c.innerHTML = card; return; }
+  data = { slots: d.slots || [], duration: d.duration };
+  let mode = 'menu';
+  const render = () => {
+    if (mode === 'menu') {
+      c.innerHTML = card + `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn" id="rs">Pick a new time</button><button class="btn ghostb" id="cn">Cancel meeting</button></div>`;
+      c.querySelector('#rs').onclick = () => { if (!data.slots.length) { c.querySelector('#rs').textContent = 'No open times right now. Email us.'; return; } mode = 'pick'; day = dayKey(data.slots[0]); slot = null; render(); };
+      c.querySelector('#cn').onclick = () => { mode = 'cancel'; render(); };
+    } else if (mode === 'cancel') {
+      c.innerHTML = card + `<form id="cf"><label for="why">Mind telling us why? (optional)</label><textarea id="why"></textarea>
+        <div style="display:flex;gap:10px;flex-wrap:wrap"><button class="btn" id="go">Yes, cancel it</button><button type="button" class="btn ghostb" id="bk">Keep it</button></div><div class="msg" id="m"></div></form>`;
+      c.querySelector('#bk').onclick = () => { mode = 'menu'; render(); };
+      c.querySelector('#cf').onsubmit = async (e) => { e.preventDefault(); const go = c.querySelector('#go'); go.disabled = true;
+        const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ m: mTok, action: 'cancel', reason: c.querySelector('#why').value }) });
+        const j = await r.json(); if (!r.ok) { c.querySelector('#m').textContent = j.error; go.disabled = false; return; }
+        document.getElementById('sub').textContent = '';
+        c.innerHTML = `<div class="done"><h2 style="margin:0 0 6px">Cancelled</h2><p class="muted" style="margin:0">We let Eric and Austin know and took it off the calendar. Thanks for the heads up.</p></div>`; };
+    } else {
+      const days = [...new Set(data.slots.map(dayKey))];
+      const todays = data.slots.filter(s => dayKey(s) === day);
+      c.innerHTML = `<div class="days" role="tablist">${days.map(x => { const dt = new Date(x + 'T12:00:00'); return `<button class="day ${x === day ? 'on' : ''}" data-d="${x}"><span>${dt.toLocaleDateString('en-US', { weekday: 'short' })}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })}</span></button>`; }).join('')}</div>
+        ${slot ? `<div class="picked"><span>Move to ${esc(longLbl(slot))}</span><button id="chg">Change</button></div><button class="btn" id="go" style="margin-top:12px">Move my meeting</button><div class="msg" id="m"></div>`
+        : `<div class="times">${todays.map(x => `<button class="time" data-s="${x}">${timeLbl(x)}</button>`).join('')}</div>`}
+        <p style="margin-top:14px"><button class="link" id="bk" style="background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer">Back</button></p>`;
+      c.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { day = b.dataset.d; slot = null; render(); });
+      c.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { slot = b.dataset.s; render(); });
+      c.querySelector('#bk').onclick = () => { mode = 'menu'; render(); };
+      if (slot) {
+        c.querySelector('#chg').onclick = () => { slot = null; render(); };
+        c.querySelector('#go').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Moving…';
+          const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ m: mTok, action: 'reschedule', start: slot }) });
+          const j = await r.json(); if (!r.ok) { c.querySelector('#m').textContent = j.error; e.target.disabled = false; e.target.textContent = 'Move my meeting'; return; }
+          document.getElementById('sub').textContent = '';
+          c.innerHTML = `<div class="done"><div class="check">✓</div><h2 style="margin:0 0 6px">Moved</h2><p class="muted" style="margin:0">You're now set for ${esc(j.when)} Central. Your calendar invite has been updated.</p></div>`; };
+      }
+    }
+  };
+  render();
+}
+mTok ? manage() : load();
+</script>
+</body>
+</html>
