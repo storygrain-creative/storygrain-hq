@@ -67,22 +67,22 @@ insert into public.talking_points (section, title, position, body) values
 ('Every partnership', 'You own every file', 430, $t$**Say it:** "Everything we make is yours to keep and use anywhere, even if we stop working together."$t$),
 ('Every partnership', 'Three-month initial commitment', 440, $t$**Say it:** "Consistent content takes a couple of months to build momentum, so we start with three months to give it a real shot."$t$),
 
-('Ad spend (draft: agree with Austin before quoting)', 'What ad management includes', 510, $t$- Facebook and Instagram (Meta) only.
+('Ad spend', 'What ad management includes', 510, $t$- Facebook and Instagram (Meta) only.
 - Setting up the campaigns, using our shoot footage as the ads, targeting, a weekly check and adjustments, and the monthly report.
 - Up to 3 campaigns running at once.$t$),
-('Ad spend (draft: agree with Austin before quoting)', 'Who pays for the ads', 520, $t$**Say it:** "Your ad budget is separate from the package and goes straight to Meta on your card, in your own ad account. We never hold your money, and you own the account and all its history."$t$),
-('Ad spend (draft: agree with Austin before quoting)', 'When a percentage kicks in', 530, $t$**Say it:** "Managing up to $3,000 a month in ad spend is included. Past that, we add 15% of the spend above $3,000, because bigger budgets take more work to manage well."
+('Ad spend', 'Who pays for the ads', 520, $t$**Say it:** "Your ad budget is separate from the package and goes straight to Meta on your card, in your own ad account. We never hold your money, and you own the account and all its history."$t$),
+('Ad spend', 'When a percentage kicks in', 530, $t$**Say it:** "Managing up to $3,000 a month in ad spend is included. Past that, we add 15% of the spend above $3,000, because bigger budgets take more work to manage well."
 
 - $5,000 a month in spend: $300 extra.
 - $10,000 a month in spend: $1,050 extra.
 - Agencies commonly charge somewhere around 10 to 20% of spend, so 15% is middle of the road.$t$),
-('Ad spend (draft: agree with Austin before quoting)', 'Recommended minimum spend', 540, $t$**Say it:** "We recommend at least about $1,000 a month in ad spend. Below that, ads can't do enough to judge whether they're working."$t$),
-('Ad spend (draft: agree with Austin before quoting)', 'Google, LinkedIn and TikTok ads', 550, $t$**Say it:** "Our package covers Facebook and Instagram. Google, LinkedIn or TikTok ads are quoted separately."$t$),
+('Ad spend', 'Recommended minimum spend', 540, $t$**Say it:** "We recommend at least about $1,000 a month in ad spend. Below that, ads can't do enough to judge whether they're working."$t$),
+('Ad spend', 'Google, LinkedIn and TikTok ads', 550, $t$**Say it:** "Our package covers Facebook and Instagram. Google, LinkedIn or TikTok ads are quoted separately."$t$),
 
 ('Not included and add-ons', 'Not included in packages', 610, $t$- Paid ad spend
 - Community management (replying to comments and messages)
 - SEO and website work
-- Shoots outside the Omaha metro (our policy, not on the printed packages)$t$),
+- Shoots outside the Omaha metro (not on the printed packages, so mention it up front)$t$),
 ('Not included and add-ons', 'Add-ons for package partners', 620, $t$**Say it:** "Once you're a partner, extras come at a discount."
 
 - Additional short-form video edit: $150
