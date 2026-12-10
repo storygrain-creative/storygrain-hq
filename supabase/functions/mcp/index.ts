@@ -5,8 +5,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const HQ = "https://hq.storygrain.co";
 const TZ = "America/Chicago";
-const STAGES = ["Outreach", "Lead", "First Meeting", "Demo / Proposal", "Verbal Yes", "Signed", "Active Client", "Lost"];
-const OPEN = STAGES.slice(0, 5);
+const STAGES = ["Lead", "First Meeting", "Demo / Proposal", "Verbal Yes", "Signed", "Active Client", "Lost"];
+const OPEN = STAGES.slice(0, 4);
 const LOST = ["No response", "Timing", "Budget", "Went with someone else", "Doing it in-house", "Not a fit", "Closed or moved", "Other"];
 const PKGS = ["Starter", "Standard", "Full", "Website project", "Undecided"];
 const SOURCES = ["Website contact form", "Content Check", "Cold outreach", "Referral", "Personal connection"];
@@ -271,7 +271,7 @@ const TOOLS: Tool[] = [
   },
   {
     name: "create_company", title: "Create a company", annotations: RW,
-    description: "Add a new company to HQ, optionally with its main contact and a deal. Checks for duplicates first. Use stage Lead if they're interested, Outreach if you've only emailed them, or leave stage empty for no deal yet.",
+    description: "Add a new company to HQ, optionally with its main contact and a deal. Checks for duplicates first. Use stage Lead if they're interested, or leave stage empty for no deal yet (companies we're only cold-emailing don't get a deal).",
     inputSchema: S({ name: str("Company name"), website: str("Website or domain"), address: str("Street address"), phone: str("Phone"), about: str("What they do"),
       contact_name: str("Main contact's name"), contact_email: str("Main contact's email"), contact_title: str("Main contact's title"), contact_phone: str("Main contact's phone"),
       stage: str("Deal stage. Omit for no deal.", { enum: STAGES.filter((x) => x !== "Lost") }), package: str("Package", { enum: PKGS }),
@@ -333,7 +333,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")} (Outreach means emailed but no reply yet). Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
+const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
 
 // ---------- JSON-RPC ----------
 async function handle(msg: any) {

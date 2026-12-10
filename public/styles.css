@@ -303,7 +303,7 @@ input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-wi
 .track .trh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:8px}
 .track .trh b{font-size:16px;color:color-mix(in srgb,var(--sc) 70%,var(--ink))}
 .track .trh .mono{font-size:11px}
-.track .bar{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.track .bar{display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
 .track .bar i{height:6px;border-radius:3px;background:var(--tint)}
 .track .bar i.on{background:var(--sc)}
 .track.lost{display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-left-color:#A39C93;font-size:13.5px}

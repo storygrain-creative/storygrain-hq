@@ -7,8 +7,8 @@ const TEAM_EMAIL = 'hello@storygrain.co';
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type');
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
-const STAGES = ['Outreach','Lead','First Meeting','Demo / Proposal','Verbal Yes','Signed','Active Client','Lost'];
-// Outreach (emailed, no reply yet) is a quiet stone. Then cool to warm to green as a deal gets closer; forest for clients. No gold or bronze.
+const STAGES = ['Lead','First Meeting','Demo / Proposal','Verbal Yes','Signed','Active Client','Lost'];
+// Outreach (emailed, no reply yet) is a quiet stone, shown only as a company tag, never a deal stage. Then cool to warm to green as a deal gets closer; forest for clients. No gold or bronze.
 const STAGE_COLOR = { 'Outreach': '#B3AC9F', 'Lead': '#8A9AA6', 'First Meeting': '#5E7F96', 'Demo / Proposal': '#86739A', 'Verbal Yes': '#B46F78', 'Signed': '#6F9468', 'Active Client': '#2D3A33', 'Lost': '#A39C93' };
 const stagePill = (s) => s ? `<span class="spill" style="--sc:${STAGE_COLOR[s] || '#8A9AA6'}">${esc(s)}</span>` : '';
 function stageTrack(stage) {
