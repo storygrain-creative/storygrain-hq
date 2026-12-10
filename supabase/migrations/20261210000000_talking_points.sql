@@ -76,7 +76,7 @@ insert into public.talking_points (section, title, position, body) values
 - $5,000 a month in spend: $300 extra.
 - $10,000 a month in spend: $1,050 extra.
 - Agencies commonly charge somewhere around 10 to 20% of spend, so 15% is middle of the road.$t$),
-('Ad spend', 'Recommended minimum spend', 540, $t$**Say it:** "We recommend at least about $1,000 a month in ad spend. Below that, ads can't do enough to judge whether they're working."$t$),
+('Ad spend', 'Recommended ad spend: $1,000/mo', 540, $t$**Say it:** "We recommend about $1,000 a month in ad spend. Smaller budgets work for boosting posts so more people see them, but ads that bring in calls and quote requests need about $1,000 to work."$t$),
 ('Ad spend', 'Google, LinkedIn and TikTok ads', 550, $t$**Say it:** "Our package covers Facebook and Instagram. Google, LinkedIn or TikTok ads are quoted separately."$t$),
 
 ('Not included and add-ons', 'Not included in packages', 610, $t$- Paid ad spend
