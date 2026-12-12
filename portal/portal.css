@@ -8,6 +8,7 @@
 }
 *{box-sizing:border-box}
 html,body{margin:0}
+html{scrollbar-gutter:stable;overflow-y:scroll}
 body{font-family:var(--sans);font-size:16px;line-height:1.5;color:var(--ink);background:var(--cream);-webkit-font-smoothing:antialiased;min-height:100vh}
 button,input,select,textarea{font:inherit;color:inherit}
 a{color:inherit}
