@@ -233,6 +233,35 @@ async function autopayFrom(subId: string, invoiceId?: string) {
   return { on: true, label };
 }
 
+// Pay an open invoice inside the portal (Stripe Payment Element) instead of on Stripe's page.
+async function payStart(who: any, b: any) {
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
+  const inv = await stripe("GET", `invoices/${clean(b.invoice_id, 100)}`, { "expand[]": "confirmation_secret" });
+  if (inv.customer !== plan.stripe_customer_id) throw new Oops("That invoice wasn't found.", 404);
+  if (inv.status !== "open") throw new Oops(inv.status === "paid" ? "That invoice is already paid." : "That invoice can't be paid right now.");
+  const secret = inv.confirmation_secret?.client_secret;
+  if (!secret) throw new Oops("That invoice can't be paid here. Use the Stripe link instead.");
+  return { client_secret: secret, amount: inv.amount_remaining / 100, number: inv.number, fallback_url: inv.hosted_invoice_url };
+}
+// Save a new card or bank account for autopay.
+async function setupStart(who: any) {
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
+  const si = await stripe("POST", "setup_intents", { customer: plan.stripe_customer_id, usage: "off_session", payment_method_types: ["card", "us_bank_account"] });
+  return { client_secret: si.client_secret };
+}
+async function setupDone(who: any, b: any) {
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id,stripe_subscription_id").eq("company_id", who.companyId).maybeSingle();
+  const si = await stripe("GET", `setup_intents/${clean(b.setup_intent, 100)}`);
+  if (si.customer !== plan?.stripe_customer_id) throw new Oops("That didn't match your account.", 403);
+  if (!["succeeded", "processing"].includes(si.status) || !si.payment_method) throw new Oops("That payment method wasn't saved. Try again.");
+  const pm = typeof si.payment_method === "string" ? si.payment_method : si.payment_method.id;
+  await stripe("POST", `customers/${si.customer}`, { invoice_settings: { default_payment_method: pm } });
+  if (plan.stripe_subscription_id) await stripe("POST", `subscriptions/${plan.stripe_subscription_id}`, { collection_method: "charge_automatically", default_payment_method: pm });
+  return { ok: true, message: si.status === "processing" ? "Bank account added. It can take a day or two to verify." : "Saved. Autopay will use this from now on." };
+}
+
 // Team only: change the package price, cancel at period end, resume, or bill an add-on.
 async function billingManage(who: any, b: any) {
   if (!who.team) throw new Oops("Team only.", 403);
@@ -529,6 +558,9 @@ Deno.serve(async (req) => {
     if (b.action === "upload_start") return json(await uploadStart(who, b));
     if (b.action === "upload_done") return json(await uploadDone(who, b));
     if (b.action === "billing_portal") return json(await billingPortal(who, b));
+    if (b.action === "pay_start") return json(await payStart(who, b));
+    if (b.action === "setup_start") return json(await setupStart(who));
+    if (b.action === "setup_done") return json(await setupDone(who, b));
     throw new Oops("Unknown action.");
   } catch (err) {
     if (err instanceof Oops) return json({ error: err.message }, err.status);

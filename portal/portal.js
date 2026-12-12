@@ -6,6 +6,7 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
+const STRIPE_PK = 'pk_test_51UiiZhRtzb4OsR01xeekZRWEkgVY9cNTqh54hg3yiqYPlbzCEehUMhDSUGv9cUflAI622ci2iBLMFxlhr8k5T6ET00PUo3g53y'; // publishable (safe in the browser); swap for the live one in January
 const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
 const params = new URLSearchParams(location.search);
 const AS = params.get('as') || sessionStorage.getItem('sg-as') || '';
@@ -92,6 +93,7 @@ function markSeen(t) {
   data.unread[t] = 0;
   const b = document.querySelector(`.tabs a[data-t="${t}"] .ct`); if (b) b.remove();
 }
+function bindPay(el) { $$('[data-pay]', el).forEach((b) => b.onclick = () => paySheet((data.billing?.invoices || []).find((i) => i.id === b.dataset.pay))); }
 function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && TABS.some(([k]) => k === t)) { tab = t; shell(); } });
 
@@ -128,7 +130,7 @@ function home() {
     <p>${data.waiting.length ? `${data.waiting.length} thing${data.waiting.length > 1 ? 's are' : ' is'} ready for your review.` : `You're all caught up. Here's what's coming.`}</p></div>
   ${data.waiting.length ? `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Ready for your review<span class="mono">${data.waiting.length}</span></h2>
     ${data.waiting.map((w) => `<div class="item"><div class="t"><b>${esc(w.title)}</b><span>${esc(w.kind)}${w.due ? ` · please review by ${fmtDate(w.due)}` : ''}</span></div><button class="btn sm" data-rev="${w.id}">Review</button></div>`).join('')}</div>` : ''}
-  ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><a class="btn sm" href="${esc(i.pay_url)}" target="_blank" rel="noopener">Pay</a></div>`).join('')}</div>` : ''}
+  ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><button class="btn sm" data-pay="${i.id}">Pay</button></div>`).join('')}</div>` : ''}
   <div class="grid g2">
     <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>
       ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><div class="date"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></div>
@@ -143,6 +145,7 @@ function home() {
     </div></div>`;
   $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
   $$('[data-q]', v).forEach((b) => b.onclick = () => requestSheet(b.dataset.q));
+  bindPay(v);
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
 }
 
@@ -278,6 +281,64 @@ async function upload(list) {
   if (ok) { toast(`${ok} file${ok > 1 ? 's' : ''} sent. Thanks!`); await load(false); files(); }
 }
 
+/* ---------- pay inside the portal (Stripe Payment Element, skinned to match) ---------- */
+let stripeJs = null;
+function loadStripe() {
+  if (stripeJs) return stripeJs;
+  stripeJs = new Promise((ok, fail) => { const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/'; sc.onload = () => ok(window.Stripe(STRIPE_PK)); sc.onerror = () => fail(new Error("Couldn't load payments. Check your connection.")); document.head.appendChild(sc); });
+  return stripeJs;
+}
+const APPEARANCE = {
+  theme: 'flat',
+  variables: { colorPrimary: '#2D3A33', colorBackground: '#ffffff', colorText: '#1C1F1D', colorTextSecondary: '#5B625C', colorDanger: '#9B3B2E', fontFamily: 'Schibsted Grotesk, system-ui, sans-serif', borderRadius: '10px', spacingUnit: '4px', fontSizeBase: '16px' },
+  rules: { '.Input': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Input:focus': { border: '1px solid #2D3A33', boxShadow: 'none' }, '.Tab': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Tab--selected': { borderColor: '#2D3A33', boxShadow: 'none' }, '.Label': { fontWeight: '600' } },
+};
+const FONTS = [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap' }];
+async function paySheet(inv) {
+  if (viewOnly()) return;
+  sheet(`<p class="mono muted" style="margin:0 0 6px">${inv.number ? esc(inv.number) : 'Invoice'}</p><h2>Pay ${money(inv.amount_due)}</h2>
+    <p class="muted" style="margin:4px 0 14px">Card or bank transfer. Whatever you pay with is saved for autopay, so future months pay automatically.</p>
+    <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
+    <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
+    <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`, async (bg) => {
+    $('#cx', bg).onclick = () => bg.remove();
+    try {
+      const [st, r] = await Promise.all([loadStripe(), api('pay_start', { invoice_id: inv.id })]);
+      const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
+      const pe = elements.create('payment', { layout: 'tabs' }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      pe.on('ready', () => { $('#go', bg).disabled = false; });
+      $('#go', bg).onclick = async () => {
+        const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Paying…'; $('#perr', bg).textContent = '';
+        const { error, paymentIntent } = await st.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: HOME + '#account' } });
+        if (error) { $('#perr', bg).textContent = error.message; btn.disabled = false; btn.textContent = `Pay ${money(inv.amount_due)}`; return; }
+        bg.remove(); toast(paymentIntent?.status === 'processing' ? 'Payment started. Bank transfers take a few days to clear.' : 'Paid. Thank you!');
+        setTimeout(() => load(), 2500);
+      };
+    } catch (e) { $('#pe', bg).innerHTML = ''; $('#perr', bg).innerHTML = `${esc(e.message)}${inv.pay_url ? ` <a href="${esc(inv.pay_url)}" target="_blank" rel="noopener">Pay on Stripe instead</a>` : ''}`; }
+  });
+}
+async function methodSheet() {
+  if (viewOnly()) return;
+  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">This card or bank account is used for autopay each month.</p>
+    <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
+    <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Save</button></div>`, async (bg) => {
+    $('#cx', bg).onclick = () => bg.remove();
+    try {
+      const [st, r] = await Promise.all([loadStripe(), api('setup_start')]);
+      const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
+      const pe = elements.create('payment', { layout: 'tabs' }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      pe.on('ready', () => { $('#go', bg).disabled = false; });
+      $('#go', bg).onclick = async () => {
+        const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Saving…'; $('#perr', bg).textContent = '';
+        const { error, setupIntent } = await st.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: HOME + '#account' } });
+        if (error) { $('#perr', bg).textContent = error.message; btn.disabled = false; btn.textContent = 'Save'; return; }
+        try { const d = await api('setup_done', { setup_intent: setupIntent.id }); bg.remove(); toast(d.message); load(); }
+        catch (e2) { $('#perr', bg).textContent = e2.message; btn.disabled = false; btn.textContent = 'Save'; }
+      };
+    } catch (e) { $('#pe', bg).innerHTML = ''; $('#perr', bg).textContent = e.message; }
+  });
+}
+
 /* ---------- account ---------- */
 function account() {
   const v = $('#v'), p = data.plan, a = data.agreement, bl = data.billing;
@@ -307,7 +368,7 @@ function account() {
     <div class="grid" style="align-content:start">
       <div class="card"><h2>Billing${bl?.set_up && bl.test ? '<span class="pill test">Test mode</span>' : ''}</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(bl?.next_amount ?? p.monthly_price)}</dd>${(bl?.set_up ? bl.next_bill : p.next_bill) ? `<dt>Next bill</dt><dd>${fmtLong(bl?.set_up ? bl.next_bill : p.next_bill)}</dd>` : ''}</dl>
         ${bl?.set_up && bl.invoices?.length ? `<div class="list" style="margin-top:12px">${bl.invoices.map((i) => `<div class="li"><div class="t"><b>${money(i.total)}${i.period ? ` · ${monthName(i.period)}` : ''}</b><span>${i.number ? esc(i.number) + ' · ' : ''}${i.status === 'paid' ? 'Paid' : i.status === 'open' ? (i.due ? 'Due ' + fmtDate(i.due) : 'Due') : esc(i.status)}</span></div>
-          ${i.pay_url ? `<a class="btn sm" href="${esc(i.pay_url)}" target="_blank" rel="noopener">Pay</a>` : `<a class="lk" href="${esc(i.view_url)}" target="_blank" rel="noopener">Receipt</a>`}</div>`).join('')}</div>` : ''}
+          ${i.pay_url ? `<button class="btn sm" data-pay="${i.id}">Pay</button>` : `<a class="lk" href="${esc(i.view_url)}" target="_blank" rel="noopener">Receipt</a>`}</div>`).join('')}</div>` : ''}
         ${bl?.set_up ? `<p class="hint" style="margin-top:12px">${bl.autopay ? `<b>Autopay is on</b> with your ${esc(bl.autopay)}. We charge it automatically each month and the receipt shows up here.` : `Pay your first invoice by card or bank transfer. Whatever you use is saved, and every month after that pays automatically.`}</p>
           <button class="btn ghost sm" style="margin-top:10px" id="pm">${bl.autopay ? 'Change payment method' : 'Update payment method'}</button>` : `<p class="hint" style="margin-top:14px">Invoices and online payment will show up here once billing starts.</p>`}
         ${bl?.error ? `<p class="hint">We couldn't load your invoices just now. Try again in a minute.</p>` : ''}
@@ -316,7 +377,8 @@ function account() {
         <div class="row"><button class="btn ghost sm" id="out">Sign out</button><a class="btn ghost sm" href="mailto:${data.contact.email}">Email us</a></div></div>
     </div></div>`;
   $('#chg') && ($('#chg').onclick = () => requestSheet('Change'));
-  $('#pm') && ($('#pm').onclick = async (e) => { if (viewOnly()) return; e.target.disabled = true; try { const r = await api('billing_portal', { return_url: HOME + '#account' }); location.href = r.url; } catch (err) { toast(err.message); e.target.disabled = false; } });
+  $('#pm') && ($('#pm').onclick = () => methodSheet());
+  bindPay(v);
   $('#out').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
 }
 
