@@ -103,10 +103,12 @@ async function stripe(method: string, path: string, body?: any) {
 async function billing(plan: any) {
   if (!STRIPE_KEY) return { connected: false };
   if (!plan?.stripe_customer_id) return { connected: true, set_up: false };
-  const [inv, sub] = await Promise.all([
+  const [inv, sub, pend] = await Promise.all([
     stripe("GET", "invoices", { customer: plan.stripe_customer_id, limit: 12 }),
     plan.stripe_subscription_id ? stripe("GET", `subscriptions/${plan.stripe_subscription_id}`).catch(() => null) : null,
+    stripe("GET", "invoiceitems", { customer: plan.stripe_customer_id, pending: "true", limit: 20 }).catch(() => ({ data: [] })),
   ]);
+  const upcoming = (pend.data || []).map((i: any) => ({ description: i.description, amount: i.amount / 100 }));
   const item = sub?.items?.data?.[0];
   let autopay = null;
   if (sub?.collection_method === "charge_automatically" && sub.default_payment_method) {
@@ -118,8 +120,9 @@ async function billing(plan: any) {
     connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"),
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
-    next_amount: item?.price?.unit_amount != null ? item.price.unit_amount / 100 : null,
-    invoices: (inv.data || []).filter((i: any) => i.status !== "draft").map((i: any) => ({
+    next_amount: item?.price?.unit_amount != null ? item.price.unit_amount / 100 + upcoming.reduce((n: number, u: any) => n + u.amount, 0) : null,
+    upcoming,
+    invoices: (inv.data || []).filter((i: any) => !["draft", "void", "uncollectible"].includes(i.status)).map((i: any) => ({
       id: i.id, number: i.number, status: i.status, total: i.total / 100, amount_due: i.amount_remaining / 100,
       created: new Date(i.created * 1000).toISOString().slice(0, 10), due: i.due_date ? new Date(i.due_date * 1000).toISOString().slice(0, 10) : null,
       pay_url: i.status === "open" ? i.hosted_invoice_url : null, view_url: i.hosted_invoice_url, pdf: i.invoice_pdf,
