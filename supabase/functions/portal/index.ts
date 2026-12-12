@@ -70,7 +70,7 @@ function loginEmail(name: string, link: string) {
   const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1EDE6;padding:32px 16px"><tr><td align="center">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden">
-<tr><td style="background:#2D3A33;padding:20px 28px;color:#F1EDE6;font-size:18px;font-weight:800;letter-spacing:-.01em">StoryGrain</td></tr>
+<tr><td style="background:#2D3A33;padding:22px 28px"><img src="https://storygrain.co/email/storygrain-logo.png" width="163" height="36" alt="StoryGrain" style="display:block;border:0;width:163px;height:36px"></td></tr>
 <tr><td style="padding:28px">
 <p style="margin:0 0 14px;font-size:16px">${first ? `Hi ${esc(first)},` : "Hi,"}</p>
 <p style="margin:0 0 22px;font-size:16px;line-height:1.5">Here's your link to sign in to your Storygrain client portal.</p>
