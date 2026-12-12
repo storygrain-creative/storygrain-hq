@@ -3,7 +3,7 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
-const TABLES = ["companies", "people", "deals", "deal_people", "deal_stage_history", "notes", "tasks", "sequences", "sequence_steps", "enrollments", "emails", "inbox_items", "availability_windows", "booking_links", "bookings", "places", "trips", "deliverables", "mileage_rates", "team_members", "talking_points"];
+const TABLES = ["companies", "people", "deals", "deal_people", "deal_stage_history", "notes", "tasks", "sequences", "sequence_steps", "enrollments", "emails", "inbox_items", "availability_windows", "booking_links", "bookings", "places", "trips", "deliverables", "mileage_rates", "team_members", "talking_points", "client_plans", "client_users", "client_requests", "client_files", "shoots", "client_reports"];
 
 const secret = async (k: string) => (await admin.from("app_secrets").select("value").eq("key", k).maybeSingle()).data?.value as string | undefined;
 const FOLDER = "Storygrain HQ backups";
