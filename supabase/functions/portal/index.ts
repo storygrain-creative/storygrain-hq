@@ -108,7 +108,13 @@ async function billing(plan: any) {
     plan.stripe_subscription_id ? stripe("GET", `subscriptions/${plan.stripe_subscription_id}`).catch(() => null) : null,
   ]);
   const item = sub?.items?.data?.[0];
+  let autopay = null;
+  if (sub?.collection_method === "charge_automatically" && sub.default_payment_method) {
+    const pm = await stripe("GET", `payment_methods/${typeof sub.default_payment_method === "string" ? sub.default_payment_method : sub.default_payment_method.id}`).catch(() => null);
+    autopay = pm?.card ? `${pm.card.brand[0].toUpperCase()}${pm.card.brand.slice(1)} ending ${pm.card.last4}` : pm?.us_bank_account ? `${pm.us_bank_account.bank_name || "Bank"} ending ${pm.us_bank_account.last4}` : "On";
+  }
   return {
+    autopay,
     connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"),
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
@@ -147,7 +153,7 @@ async function billingSetup(who: any, b: any) {
   const standard = PRICE[plan.package] && Number(plan.monthly_price) === listPrice;
   const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
   const item = standard ? { price: PRICE[plan.package] } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
-  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"] } };
+  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"], save_default_payment_method: "on_subscription" } };
   if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
   const sub = await stripe("POST", "subscriptions", params);
   // Stripe holds a new invoice as a draft for about an hour. "Now" means now: finalize it so it's payable right away.
@@ -202,6 +208,31 @@ async function driveReady() {
   return /auth\/drive(\s|$)/.test(data?.value || "");
 }
 
+// After a client pays an invoice by hand, keep that card or bank account and switch the subscription to autopay.
+async function autopayFrom(subId: string, invoiceId?: string) {
+  const sub = await stripe("GET", `subscriptions/${subId}`);
+  if (sub.collection_method === "charge_automatically" && sub.default_payment_method) return { on: true, already: true };
+  let pm = typeof sub.default_payment_method === "string" ? sub.default_payment_method : sub.default_payment_method?.id;
+  if (!pm) {
+    const invId = invoiceId || (typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice?.id);
+    const pays = invId ? await stripe("GET", "invoice_payments", { invoice: invId, limit: 5 }).catch(() => ({ data: [] })) : { data: [] };
+    for (const p of pays.data || []) {
+      const piId = p.payment?.payment_intent; if (p.status !== "paid" || !piId) continue;
+      const pi = await stripe("GET", `payment_intents/${typeof piId === "string" ? piId : piId.id}`);
+      if (pi.payment_method) { pm = typeof pi.payment_method === "string" ? pi.payment_method : pi.payment_method.id; break; }
+    }
+  }
+  if (!pm) return { on: false };
+  const method = await stripe("GET", `payment_methods/${pm}`);
+  if (!method.customer) await stripe("POST", `payment_methods/${pm}/attach`, { customer: sub.customer }).catch(() => null);
+  const again = await stripe("GET", `payment_methods/${pm}`);
+  if (again.customer !== (typeof sub.customer === "string" ? sub.customer : sub.customer.id)) return { on: false };
+  await stripe("POST", `customers/${again.customer}`, { invoice_settings: { default_payment_method: pm } });
+  await stripe("POST", `subscriptions/${subId}`, { collection_method: "charge_automatically", default_payment_method: pm });
+  const label = again.card ? `${again.card.brand[0].toUpperCase()}${again.card.brand.slice(1)} ending ${again.card.last4}` : again.us_bank_account ? `${again.us_bank_account.bank_name || "Bank"} ending ${again.us_bank_account.last4}` : "saved payment method";
+  return { on: true, label };
+}
+
 // Team only: change the package price, cancel at period end, resume, or bill an add-on.
 async function billingManage(who: any, b: any) {
   if (!who.team) throw new Oops("Team only.", 403);
@@ -229,6 +260,11 @@ async function billingManage(who: any, b: any) {
       : { id: sub.items.data[0].id, price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
     await stripe("POST", `subscriptions/${sub.id}`, { items: [item], proration_behavior: "none" });
     return { ok: true, message: `Stripe updated. ${plan.package} at $${Number(plan.monthly_price).toLocaleString()} starts with their next bill.` };
+  }
+  if (b.op === "autopay") {
+    const r = await autopayFrom(sub.id);
+    if (!r.on) throw new Oops("No saved payment method yet. Autopay turns on after they pay their first invoice.");
+    return { ok: true, message: r.already ? "Autopay is already on." : `Autopay is on: ${r.label}.` };
   }
   if (b.op === "cancel") {
     await stripe("POST", `subscriptions/${sub.id}`, { cancel_at_period_end: true });

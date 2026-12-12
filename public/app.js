@@ -1655,20 +1655,22 @@ function bindPortal(v, pt, co, reload) {
     const money = (n) => '$' + Number(n).toLocaleString();
     bbox.classList.remove('muted');
     bbox.innerHTML = `<div>${bl.status ? `<span class="pill ${bl.status === 'active' ? '' : 'dark'}">${esc(bl.status === 'active' ? 'Active' : bl.status)}</span> ` : ''}${bl.test ? '<span class="pill">Test mode</span>' : ''}</div>
+      <div style="margin-top:4px">${bl.autopay ? `Autopay: ${esc(bl.autopay)}` : 'Autopay: off until their first invoice is paid'}</div>
       ${bl.next_bill ? `<div style="margin-top:4px">Next bill ${fmtDate(bl.next_bill)}${bl.next_amount != null ? ' · ' + money(bl.next_amount) : ''}</div>` : pt.plan.status === 'Ending' ? `<div style="margin-top:4px">Ends ${pt.plan.end_date ? fmtDate(pt.plan.end_date) : 'after this period'}</div>` : ''}
       ${open.length ? `<div style="margin-top:4px;color:var(--error)">${open.length} unpaid · ${money(open.reduce((n, i) => n + i.amount_due, 0))}</div>` : (bl.invoices || []).length ? '<div style="margin-top:4px">All paid</div>' : ''}
       ${(bl.invoices || []).slice(0, 4).map(i => `<div style="font-size:12.5px"><a class="link" href="${esc(i.view_url)}" target="_blank" rel="noopener">${money(i.total)} · ${fmtDate(i.created)}</a> <span class="muted">${esc(i.status)}</span></div>`).join('')}
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12.5px"><button class="link" id="pt-addon">Bill an add-on</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12.5px"><button class="link" id="pt-addon">Bill an add-on</button>${!bl.autopay && (bl.invoices || []).some(i => i.status === 'paid') ? '<button class="link" id="pt-auto">Turn on autopay</button>' : ''}
         ${j.subscription ? (pt.plan.status === 'Ending' ? '<button class="link" id="pt-resume">Keep billing</button>' : '<button class="link" id="pt-cancel">Stop after this period</button>') : ''}
         <a class="link" href="https://dashboard.stripe.com/${bl.test ? 'test/' : ''}customers/${esc(pt.plan.stripe_customer_id)}" target="_blank" rel="noopener">Open in Stripe</a></div>`;
     const act = async (op, confirmMsg) => { if (confirmMsg && !confirmBox(confirmMsg)) return; try { const r = await portalApi({ action: 'billing_manage', as: co.id, op }); toast(r.message); reload(); } catch (e) { toast(e.message); } };
     if ($('#pt-cancel', bbox)) $('#pt-cancel', bbox).onclick = () => act('cancel', 'Stop billing after the current period? They keep access until then.');
     if ($('#pt-resume', bbox)) $('#pt-resume', bbox).onclick = () => act('resume');
     $('#pt-addon', bbox).onclick = () => billAddon(co, {}, reload);
+    if ($('#pt-auto', bbox)) $('#pt-auto', bbox).onclick = () => act('autopay');
   }).catch((e) => { bbox.textContent = e.message; });
   b('#pt-bill', () => {
     const pl = pt.plan;
-    modal(`<h2>Start billing</h2><p class="muted" style="font-size:13.5px">Creates ${esc(co.name)} in Stripe with a monthly ${esc(pl.package)} subscription at $${Number(pl.monthly_price || 0).toLocaleString()}. Invoices are due in 7 days and they pay from their portal. Stripe is in test mode until the LLC is set up, so no real money moves.</p>
+    modal(`<h2>Start billing</h2><p class="muted" style="font-size:13.5px">Creates ${esc(co.name)} in Stripe with a monthly ${esc(pl.package)} subscription at $${Number(pl.monthly_price || 0).toLocaleString()}. They pay the first invoice from their portal or the email (card or bank, due in 7 days). Whatever they pay with is saved and every month after that charges automatically. Stripe is in test mode until the LLC is set up, so no real money moves.</p>
       <form id="bf"><label>Billing email</label><input class="input" id="bf-e" type="email" value="${esc(pt.users[0]?.email || '')}">
       <label>First invoice</label>${selectHtml('bf-s', ['On the 1st of next month', 'Now'], 'On the 1st of next month', false)}
       <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Start billing</button></div></form>`, (s) => {

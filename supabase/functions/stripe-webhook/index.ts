@@ -30,6 +30,48 @@ async function alert(subject: string, text: string) {
   } catch (e) { console.error("alert", e); }
 }
 
+function form(obj: any, prefix = "", out: string[] = []) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null) continue;
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (typeof v === "object") form(v, key, out); else out.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(v))}`);
+  }
+  return out.join("&");
+}
+async function stripe(method: string, path: string, body?: any) {
+  const r = await fetch(`https://api.stripe.com/v1/${path}${method === "GET" && body ? "?" + form(body) : ""}`, {
+    method, headers: { authorization: `Bearer ${KEY}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": "2025-03-31.basil" },
+    body: method === "GET" ? undefined : form(body || {}) });
+  const j = await r.json();
+  if (!r.ok) throw new Error("Stripe: " + (j.error?.message || r.status));
+  return j;
+}
+
+// After a client pays an invoice by hand, keep that card or bank account and switch the subscription to autopay.
+async function autopayFrom(subId: string, invoiceId?: string) {
+  const sub = await stripe("GET", `subscriptions/${subId}`);
+  if (sub.collection_method === "charge_automatically" && sub.default_payment_method) return { on: true, already: true };
+  let pm = typeof sub.default_payment_method === "string" ? sub.default_payment_method : sub.default_payment_method?.id;
+  if (!pm) {
+    const invId = invoiceId || (typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice?.id);
+    const pays = invId ? await stripe("GET", "invoice_payments", { invoice: invId, limit: 5 }).catch(() => ({ data: [] })) : { data: [] };
+    for (const p of pays.data || []) {
+      const piId = p.payment?.payment_intent; if (p.status !== "paid" || !piId) continue;
+      const pi = await stripe("GET", `payment_intents/${typeof piId === "string" ? piId : piId.id}`);
+      if (pi.payment_method) { pm = typeof pi.payment_method === "string" ? pi.payment_method : pi.payment_method.id; break; }
+    }
+  }
+  if (!pm) return { on: false };
+  const method = await stripe("GET", `payment_methods/${pm}`);
+  if (!method.customer) await stripe("POST", `payment_methods/${pm}/attach`, { customer: sub.customer }).catch(() => null);
+  const again = await stripe("GET", `payment_methods/${pm}`);
+  if (again.customer !== (typeof sub.customer === "string" ? sub.customer : sub.customer.id)) return { on: false };
+  await stripe("POST", `customers/${again.customer}`, { invoice_settings: { default_payment_method: pm } });
+  await stripe("POST", `subscriptions/${subId}`, { collection_method: "charge_automatically", default_payment_method: pm });
+  const label = again.card ? `${again.card.brand[0].toUpperCase()}${again.card.brand.slice(1)} ending ${again.card.last4}` : again.us_bank_account ? `${again.us_bank_account.bank_name || "Bank"} ending ${again.us_bank_account.last4}` : "saved payment method";
+  return { on: true, label };
+}
+
 async function planFor(customer: string) {
   const { data } = await admin.from("client_plans").select("company_id,is_test,companies(name)").eq("stripe_customer_id", customer).maybeSingle();
   return data as any;
@@ -50,7 +92,13 @@ Deno.serve(async (req) => {
   const now = new Date().toISOString();
 
   if (ev.type === "invoice.paid" && o.amount_paid > 0) {
-    await admin.from("notes").insert({ company_id: plan.company_id, title: `Paid ${money(o.amount_paid)}`, body: `Invoice ${o.number || ""} for ${monthOf(o.lines?.data?.[0]?.period?.start || o.created)} was paid.`, created_by: "Stripe" });
+    let auto = "";
+    const subId = o.parent?.subscription_details?.subscription || o.subscription;
+    if (subId) {
+      try { const r = await autopayFrom(typeof subId === "string" ? subId : subId.id, o.id); if (r.on && !r.already) auto = ` Autopay is now on (${r.label}), so future months charge automatically.`; }
+      catch (e) { console.error("autopay", e); }
+    }
+    await admin.from("notes").insert({ company_id: plan.company_id, title: `Paid ${money(o.amount_paid)}`, body: `Invoice ${o.number || ""} for ${monthOf(o.lines?.data?.[0]?.period?.start || o.created)} was paid.${auto}`, created_by: "Stripe" });
   }
   if (ev.type === "invoice.payment_failed") {
     await admin.from("tasks").insert({ title: `Payment failed for ${name}: ${money(o.amount_due)} (invoice ${o.number || ""})`, company_id: plan.company_id, due: ymd(Date.now() / 1000), created_by: "Stripe" });
