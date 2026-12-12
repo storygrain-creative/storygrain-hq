@@ -1,7 +1,7 @@
 // Deliverable files in Google Drive (hello@ account), for the team in HQ.
-// Files go to Drive: "Storygrain Clients" / <company> / <deliverable title>.
-// Each deliverable folder is "anyone with the link can view" so the client can watch and download it
-// from their portal without a Google login. HQ only sees files and folders it created (drive.file scope).
+// Files go to the existing Drive folder "Clients" / <company> / Videos|Photos|Graphics|Other / <deliverable title>.
+// Folders are found by name first, so ones made by hand are reused. Each deliverable folder is
+// "anyone with the link can view" so the client can watch and download it from their portal without a Google login.
 //
 // POST {action:'upload_session', deliverable_id, name, mime, size, origin} -> {upload_url, folder_url}
 // POST {action:'list', deliverable_id}                                      -> {files, folder_url}
@@ -9,7 +9,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const API = "https://www.googleapis.com/drive/v3/files";
-const ROOT = "Storygrain Clients";
+const ROOT = "Clients";
+const KIND_FOLDER = (k: string) => /video|reel/i.test(k) ? "Videos" : /photo|carousel/i.test(k) ? "Photos" : /graphic/i.test(k) ? "Graphics" : "Other";
 const ORIGINS = ["https://hq.storygrain.co", "https://storygrain-creative.github.io", "https://storygrain-hq.netlify.app"];
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type", "access-control-allow-methods": "POST,OPTIONS" };
@@ -19,7 +20,7 @@ const secret = async (k: string) => (await admin.from("app_secrets").select("val
 
 async function token() {
   const scopes = (await secret("google_scopes")) || "";
-  if (!scopes.includes("drive.file")) throw new Oops("Google Drive isn't connected. Reconnect Google in HQ.");
+  if (!/auth\/drive(\s|$)/.test(scopes)) throw new Oops("HQ needs full Google Drive access to use your Clients folder. Reconnect Google in HQ.");
   const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({ client_id: Deno.env.get("GOOGLE_CLIENT_ID")!, client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET")!, refresh_token: (await secret("gmail_refresh_token"))!, grant_type: "refresh_token" }) }).then((r) => r.json());
   if (!r.access_token) throw new Error("Google token refresh failed");
@@ -44,24 +45,59 @@ async function folder(tok: string, name: string, parent?: string) {
   return f as { id: string; webViewLink: string };
 }
 
-// Makes sure the deliverable has its folder, creating the client and root folders as needed.
+const q = (s: string) => s.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+// Finds a folder by name (in a parent, or at the top of My Drive), or makes it.
+async function findOrMake(tok: string, name: string, parent?: string) {
+  const where = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${q(name)}' and '${parent || "root"}' in parents`;
+  const { files = [] } = await drive(tok, `${API}?q=${encodeURIComponent(where)}&fields=files(id,webViewLink)&orderBy=createdTime&pageSize=5`);
+  return files[0] ? files[0] as { id: string; webViewLink: string } : await folder(tok, name, parent);
+}
+
+// Makes sure the deliverable has its folder in Clients / company / kind, moving an older one into place.
 async function ensureFolder(tok: string, d: any) {
-  if (await alive(tok, d.drive_folder_id)) return { id: d.drive_folder_id, url: d.drive_folder_url };
-  let root = await secret("drive_clients_folder");
+  let root = await secret("drive_clients_root");
   if (!(await alive(tok, root))) {
-    root = (await folder(tok, ROOT)).id;
-    await admin.from("app_secrets").upsert({ key: "drive_clients_folder", value: root, updated_at: new Date().toISOString() });
+    root = (await findOrMake(tok, ROOT)).id;
+    await admin.from("app_secrets").upsert({ key: "drive_clients_root", value: root, updated_at: new Date().toISOString() });
   }
   const { data: co } = await admin.from("companies").select("id,name,drive_folder_id").eq("id", d.company_id).single();
   let coFolder = co.drive_folder_id;
-  if (!(await alive(tok, coFolder))) {
-    coFolder = (await folder(tok, clean(co.name), root)).id;
+  const coOk = coFolder && (await drive(tok, `${API}/${coFolder}?fields=trashed,parents`).catch(() => null));
+  if (!coOk || coOk.trashed || !(coOk.parents || []).includes(root)) {
+    coFolder = (await findOrMake(tok, clean(co.name), root)).id;
     await admin.from("companies").update({ drive_folder_id: coFolder }).eq("id", co.id);
   }
-  const f = await folder(tok, clean(d.title), coFolder);
+  const kindFolder = (await findOrMake(tok, KIND_FOLDER(d.kind || ""), coFolder)).id;
+  if (d.drive_folder_id) {
+    const cur = await drive(tok, `${API}/${d.drive_folder_id}?fields=id,trashed,parents,webViewLink`).catch(() => null);
+    if (cur && !cur.trashed) {
+      const old = (cur.parents || []).filter((p: string) => p !== kindFolder);
+      if (old.length) await drive(tok, `${API}/${cur.id}?addParents=${kindFolder}&removeParents=${old.join(",")}&fields=id`, { method: "PATCH", body: "{}" });
+      await tidyOld(tok);
+      return { id: cur.id, url: cur.webViewLink };
+    }
+  }
+  const f = await findOrMake(tok, clean(d.title), kindFolder);
   await drive(tok, `${API}/${f.id}/permissions`, { method: "POST", body: JSON.stringify({ role: "reader", type: "anyone", allowFileDiscovery: false }) });
   await admin.from("deliverables").update({ drive_folder_id: f.id, drive_folder_url: f.webViewLink }).eq("id", d.id);
   return { id: f.id, url: f.webViewLink };
+}
+
+// The first version kept files in a separate "Storygrain Clients" folder. Once it's empty, trash it.
+async function tidyOld(tok: string) {
+  const old = await secret("drive_clients_folder");
+  if (!old) return;
+  const where = `'${old}' in parents and trashed = false`;
+  const kids = await drive(tok, `${API}?q=${encodeURIComponent(where)}&fields=files(id,mimeType)&pageSize=50`).catch(() => null);
+  if (!kids) return;
+  // empty company folders left behind can go too
+  for (const k of kids.files || []) {
+    if (k.mimeType !== "application/vnd.google-apps.folder") return;
+    const inner = await drive(tok, `${API}?q=${encodeURIComponent(`'${k.id}' in parents and trashed = false`)}&fields=files(id)&pageSize=1`);
+    if ((inner.files || []).length) return;
+  }
+  await drive(tok, `${API}/${old}`, { method: "PATCH", body: JSON.stringify({ trashed: true }) }).catch(() => null);
+  await admin.from("app_secrets").delete().eq("key", "drive_clients_folder");
 }
 
 async function teamMember(req: Request) {
@@ -78,7 +114,7 @@ Deno.serve(async (req) => {
   try {
     await teamMember(req);
     const b = await req.json().catch(() => ({}));
-    const { data: d } = await admin.from("deliverables").select("id,title,company_id,drive_folder_id,drive_folder_url").eq("id", b.deliverable_id).maybeSingle();
+    const { data: d } = await admin.from("deliverables").select("id,title,kind,company_id,drive_folder_id,drive_folder_url").eq("id", b.deliverable_id).maybeSingle();
     if (!d) throw new Oops("That deliverable wasn't found.", 404);
     const tok = await token();
 
@@ -96,6 +132,7 @@ Deno.serve(async (req) => {
     }
     if (b.action === "list") {
       if (!(await alive(tok, d.drive_folder_id))) return json({ files: [], folder_url: null });
+      await ensureFolder(tok, d); // moves folders from the first version into Clients / company / kind
       const q = encodeURIComponent(`'${d.drive_folder_id}' in parents and trashed = false`);
       const { files = [] } = await drive(tok, `${API}?q=${q}&fields=files(id,name,size,mimeType,webViewLink,thumbnailLink,createdTime)&orderBy=createdTime&pageSize=500`);
       return json({ files, folder_url: d.drive_folder_url });

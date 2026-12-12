@@ -257,7 +257,7 @@ async function route() {
   if (teamOk === null) { const { data } = await sb.from('team_members').select('email').limit(1); teamOk = !!(data && data.length); }
   if (!teamOk) { await sb.auth.signOut(); session = null; teamOk = null; return renderLogin('HQ is for the Storygrain team. Clients sign in at client.storygrain.co.'); }
   const h = location.hash.replace(/^#/, '') || '/';
-  const [, a, b] = h.split('/');
+  const [, a, b, c] = h.split('/');
   try {
     if (!a) return home();
     if (a === 'deals') return b ? openDeal(b) : deals();
@@ -266,7 +266,7 @@ async function route() {
     if (a === 'outreach') return b ? sequencePage(b) : outreach();
     if (a === 'tasks') return tasks();
     if (a === 'schedule') return schedule();
-    if (a === 'delivery') return delivery(b);
+    if (a === 'delivery') return delivery(b, c);
     if (a === 'mileage') return mileage();
     if (a === 'reports') return reports();
     if (a === 'talking-points') return talkingPoints();
@@ -362,7 +362,7 @@ function taskRow(t) {
     <input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark done" style="margin-top:4px;accent-color:var(--forest);width:18px;height:18px;flex:none;cursor:pointer">
     <span data-open-task="${t.id}" style="flex:1;cursor:pointer;${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(t.title)}
       <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span>
-    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) && t.company_id ? `<a class="btn sm ghost" href="#/delivery/${t.company_id}">Open board</a>` : '') : ''}</div>`;
+    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Open</button>` : '') : ''}</div>`;
 }
 function bindTaskChecks(el) {
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
@@ -392,8 +392,28 @@ async function taskModal(id) {
   });
 }
 // Reply to a question or add-on request from the client portal. The reply shows under it in their portal.
-function replyRequest(r, onDone) {
-  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
+const KIND_LABEL = { Revision: 'Changes to a deliverable', Change: 'Plan change', 'Add-on': 'Add-on request', Question: 'Question', Other: 'Other' };
+// Send a revised deliverable back to the client, with an optional note. The database closes the revision request and its task.
+function sendBack(d, r, onDone) {
+  modal(`<h2>Send back for review</h2><p class="muted" style="font-size:13.5px">${esc(d.title)} goes back to Client review in their portal. Add a note if it helps.</p>
+    <form id="sbf"><label>Note to the client (optional)</label><textarea id="sb-n" style="min-height:80px" placeholder="Updated the music and trimmed the intro.">${esc(r?.reply || '')}</textarea>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Send back</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#sbf', s).onsubmit = async (e) => { e.preventDefault();
+      const note = $('#sb-n', s).value.trim();
+      if (r && note) await q(sb.from('client_requests').update({ reply: note }).eq('id', r.id));
+      await q(sb.from('deliverables').update({ stage: 'Client review' }).eq('id', d.id));
+      s.remove(); toast('Sent back for review'); onDone?.(); };
+  });
+}
+async function openRevision(r, onDone) {
+  const [d] = await q(sb.from('deliverables').select('*').eq('id', r.deliverable_id));
+  if (!d) return replyRequest(r, onDone, true);
+  location.hash = `#/delivery/${d.company_id}/${d.id}`;
+}
+function replyRequest(r, onDone, noDeliverable) {
+  if (r.kind === 'Revision' && r.deliverable_id && !noDeliverable && r.status === 'Open') return openRevision(r, onDone);
+  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(KIND_LABEL[r.kind] || r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
     <form id="rqf"><label>Your reply (they see it under their request in the portal)</label><textarea id="rq-r" style="min-height:110px" required>${esc(r.reply || '')}</textarea>
     <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
@@ -431,6 +451,7 @@ async function deals() {
     c.ondragend = () => c.classList.remove('drag');
     c.onclick = () => { const x = d.find(y => y.id === c.dataset.id); location.hash = x?.company_id ? '#/companies/' + x.company_id : '#/deals/' + c.dataset.id; };
   });
+  if (openId) { const it = items.find(i => i.id === openId); if (it) deliverableForm(it, clients, () => delivery(clientId)); history.replaceState(null, '', '#/delivery/' + (clientId || '')); }
   $$('.col', v).forEach(col => {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
     col.ondragleave = () => col.classList.remove('over');
@@ -637,10 +658,10 @@ async function companyPage(id) {
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
-        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(r.kind)}</span>
+        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? 'Reply' : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : 'Reply') : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -1695,7 +1716,7 @@ async function clientList() {
   const m = new Map(); [...won, ...withWork, ...plans].forEach(r => r.companies && m.set(r.companies.id, r.companies.name));
   return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
-async function delivery(clientId) {
+async function delivery(clientId, openId) {
   const v = shell('delivery', 'Delivery', `<button class="btn" id="ndv">+ New deliverable</button>`, () => deliverableForm({ company_id: clientId }, null, () => delivery(clientId)));
   const [clients, items] = await Promise.all([clientList(), q((clientId ? sb.from('deliverables').select('*, companies(id,name)').eq('company_id', clientId) : sb.from('deliverables').select('*, companies(id,name)')).order('due', { nullsFirst: false }))]);
   if (!v.isConnected) return;
@@ -1727,18 +1748,19 @@ async function delivery(clientId) {
     <div class="card stat"><div class="n">${thisMonth.filter(i => i.stage === 'Posted').length}</div><div class="l mono muted">Posted this month</div></div>
     <div class="card stat"><div class="n">${items.filter(i => i.stage === 'Client review').length}</div><div class="l mono muted">Waiting on client</div></div>
     <div class="card stat"><div class="n">${items.filter(late).length}</div><div class="l mono muted">Past due</div></div></div>
-  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
+  <div class="toolbar">${client ? `<a class="btn sm ghost" href="#/companies/${client.id}">${esc(client.name)} company page</a>` : ''}<span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
   <div class="board">${DSTAGES.map(sg => { const col = items.filter(i => i.stage === sg); return `<div class="col" data-stage="${sg}"><h3>${sg}<span class="mono">${col.length}</span></h3>
     ${col.map((i, n) => `<div class="deal" draggable="true" data-id="${i.id}" style="animation-delay:${n * 40}ms"><b>${esc(i.title)}</b>
-      ${!clientId ? `<div class="ns">${esc(i.companies?.name || '')}</div>` : '<div style="height:8px"></div>'}
+      ${!clientId ? `<div class="ns"><a href="#/companies/${i.company_id}" data-stop>${esc(i.companies?.name || '')}</a></div>` : '<div style="height:8px"></div>'}
       <div class="meta"><span class="pill sage">${esc(i.kind)}</span>${i.due ? `<span class="pill ${late(i) ? 'warn' : ''}">Due ${fmtDate(i.due)}</span>` : ''}${i.client_feedback ? '<span class="pill dark">Feedback</span>' : ''}
       <span class="mono muted" style="margin-left:auto;font-size:10.5px">${esc(i.owner || '')}</span></div></div>`).join('')}</div>`; }).join('')}</div>`}`;
   let dragId = null;
   $$('.deal', v).forEach(c => {
     c.ondragstart = () => { dragId = c.dataset.id; c.classList.add('drag'); };
     c.ondragend = () => c.classList.remove('drag');
-    c.onclick = () => deliverableForm(items.find(i => i.id === c.dataset.id), clients, () => delivery(clientId));
+    c.onclick = (e) => { if (e.target.closest('[data-stop]')) return; deliverableForm(items.find(i => i.id === c.dataset.id), clients, () => delivery(clientId)); };
   });
+  if (openId) { const it = items.find(i => i.id === openId); if (it) deliverableForm(it, clients, () => delivery(clientId)); history.replaceState(null, '', '#/delivery/' + (clientId || '')); }
   $$('.col', v).forEach(col => {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
     col.ondragleave = () => col.classList.remove('over');
@@ -1750,7 +1772,12 @@ async function deliverableForm(d = {}, clients, onDone) {
   if (!clients) clients = await clientList();
   const editing = !!d.id;
   const comps = await db.companies();
-  modal(`<h2>${editing ? 'Edit deliverable' : 'New deliverable'}</h2><form id="dvf">
+  const [rev] = editing ? await q(sb.from('client_requests').select('*').eq('deliverable_id', d.id).eq('status', 'Open').order('created_at', { ascending: false }).limit(1)) : [];
+  modal(`<h2>${editing ? 'Edit deliverable' : 'New deliverable'}</h2>${editing && d.company_id ? `<p style="margin:-4px 0 8px;font-size:13px"><a class="link" href="#/companies/${d.company_id}">${esc(comps.find(c => c.id === d.company_id)?.name || 'Company page')}</a></p>` : ''}
+    ${rev ? `<div class="note" style="border:1px solid var(--forest);border-radius:10px;padding:12px 14px;margin-bottom:10px"><b>The client asked for changes</b> <span class="muted" style="font-size:12.5px">${fmtDate(rev.created_at.slice(0, 10))}</span><div style="white-space:pre-wrap;margin:4px 0 8px">${esc(rev.body || '')}</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="dv-rev-reply">Reply</button><button type="button" class="btn sm ghost" id="dv-rev-back">Send back for review</button></div>
+      <p class="muted" style="font-size:12px;margin:6px 0 0">Make the changes, upload the new files below, then Send back for review. That closes the request and the task.</p></div>` : ''}
+    <form id="dvf">
     <label>What is it?</label><input class="input" id="dv-title" required value="${esc(d.title || '')}" placeholder="Reel: behind the counter">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
       <div><label>Client</label><select class="input" id="dv-co" required><option value="">—</option>${comps.map(c => `<option value="${c.id}" ${c.id === d.company_id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
@@ -1776,6 +1803,10 @@ async function deliverableForm(d = {}, clients, onDone) {
     <div class="act">${editing ? '<button type="button" class="btn danger sm" id="dv-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">${editing ? 'Save' : 'Add'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
     if (editing) deliverableFiles(s, d);
+    if (rev) {
+      $('#dv-rev-reply', s).onclick = () => { s.remove(); replyRequest(rev, onDone); };
+      $('#dv-rev-back', s).onclick = () => { s.remove(); sendBack(d, rev, onDone); };
+    }
     if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); s.remove(); onDone?.(); };
     $('#dvf', s).onsubmit = async (e) => {
       e.preventDefault();

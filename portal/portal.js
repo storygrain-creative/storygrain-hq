@@ -200,7 +200,7 @@ function content() {
 function requestSheet(kind = 'Question') {
   let k = kind;
   sheet(`<h2>${k === 'Add-on' ? 'Request an add-on' : 'Send us a request'}</h2><p class="muted" style="margin:4px 0 4px">We reply within one business day.</p>
-    <form id="rf"><label>What kind?</label><div class="seg">${['Question', 'Add-on', 'Change', 'Other'].map((x) => `<button type="button" data-k="${x}" class="${x === k ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <form id="rf"><label>What kind?</label><div class="seg">${['Question', 'Add-on', 'Change', 'Other'].map((x) => `<button type="button" data-k="${x}" class="${x === k ? 'on' : ''}">${x === 'Change' ? 'Plan change' : x}</button>`).join('')}</div>
     <div id="ao" class="${k === 'Add-on' ? '' : 'hide'}"><label for="addon">Which add-on?</label><select id="addon">${data.addons.map((a) => `<option value="${esc(a.name)}">${esc(a.name)} · ${esc(a.price)}</option>`).join('')}</select>
       <p class="hint">Add-on prices are partner rates. We'll confirm the details before anything's added to your bill.</p></div>
     <label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="${k === 'Add-on' ? 'Optional' : 'A few words'}">
@@ -219,10 +219,10 @@ function requestSheet(kind = 'Question') {
 }
 function requests() {
   const v = $('#v');
-  v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons and changes. Everything you've sent us lives here.</p></div>
+  v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons, plan changes and video or photo changes. Everything you've sent us, and our replies, lives here.</p></div>
   <div class="row" style="margin-bottom:18px"><button class="btn" id="nq">${icon('ask')}Ask a question</button><button class="btn ghost" id="na">${icon('plus')}Request an add-on</button></div>
   <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t"><b>${esc(r.subject)}</b>
-      <span>${esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
+      <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
       ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
       <span class="pill ${r.status === 'Done' ? 'sage' : 'warn'}">${r.status === 'Done' ? 'Done' : 'Open'}</span></div>`).join('')}</div>`

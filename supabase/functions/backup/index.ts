@@ -30,7 +30,7 @@ async function drive(token: string, url: string, init: RequestInit = {}) {
 // Copies the backup to Google Drive. Returns a note for the status line.
 async function offsite(name: string, body: string, cutoff: string) {
   const scopes = (await secret("google_scopes")) || "";
-  if (!scopes.includes("drive.file")) return "Drive copy waiting on a Google reconnect";
+  if (!/auth\/drive(\.file)?(\s|$)/.test(scopes)) return "Drive copy waiting on a Google reconnect";
   const token = await googleToken();
   const API = "https://www.googleapis.com/drive/v3/files";
   let folder = await secret("drive_backup_folder");

@@ -186,7 +186,7 @@ async function dashboard(who: any) {
     admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle(),
     admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_url").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
-    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
+    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);
@@ -290,14 +290,15 @@ async function review(who: any, b: any) {
   const entry = `${ymd(new Date())} (${who.name || who.email}): ${feedback}`;
   const all = d.client_feedback ? `${d.client_feedback}\n---\n${entry}` : entry;
   await admin.from("deliverables").update({ stage: "Editing", client_decision: "Changes requested", client_reviewed_at: now, client_feedback: all }).eq("id", d.id);
-  await addTask(`Changes requested: ${d.title}`, who.companyId, 2);
+  const taskId = await addTask(`Changes requested: ${d.title}`, who.companyId, 2);
+  await admin.from("client_requests").insert({ company_id: who.companyId, kind: "Revision", deliverable_id: d.id, subject: `Changes to ${d.title}`, body: feedback, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
   await alertTeam(who.companyId, `${co?.name} asked for changes: ${d.title}`, [`${who.name || who.email} asked for changes to "${d.title}":`, feedback]);
   return { ok: true, message: "Got it. We'll make the changes and send it back for review." };
 }
 
 async function request(who: any, b: any) {
-  const kind = ["Question", "Add-on", "Change", "Other"].includes(b.kind) ? b.kind : "Question";
+  const kind = ["Question", "Add-on", "Change", "Other"].includes(b.kind) ? b.kind : "Question"; // Revision only comes from review
   const subject = clean(b.subject, 160), body = clean(b.body, 4000);
   const addon = kind === "Add-on" ? clean(b.addon, 120) || null : null;
   if (!subject && !addon) throw new Oops("Add a short subject.");
