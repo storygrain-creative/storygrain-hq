@@ -1,5 +1,6 @@
 [build]
   publish = "public"
   # HQ only deploys when the latest commit message includes [deploy]. Everything else on main
-  # (database, functions, portal, and app changes we're batching up) skips the Netlify build.
+  # (database and function changes, and app changes we're batching up) skips the Netlify build.
+  # The client portal (portal/, its own Netlify site) follows the same rule.
   ignore = "git log -1 --pretty=%B | grep -qF '[deploy]' && exit 1 || exit 0"
