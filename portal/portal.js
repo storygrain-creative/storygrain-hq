@@ -305,7 +305,7 @@ async function paySheet(inv) {
     try {
       const [st, r] = await Promise.all([loadStripe(), api('pay_start', { invoice_id: inv.id })]);
       const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
-      const pe = elements.create('payment', { layout: 'tabs' }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account', 'card'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
       pe.on('ready', () => { $('#go', bg).disabled = false; });
       $('#go', bg).onclick = async () => {
         const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Paying…'; $('#perr', bg).textContent = '';
@@ -326,7 +326,7 @@ async function methodSheet() {
     try {
       const [st, r] = await Promise.all([loadStripe(), api('setup_start')]);
       const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
-      const pe = elements.create('payment', { layout: 'tabs' }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account', 'card'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
       pe.on('ready', () => { $('#go', bg).disabled = false; });
       $('#go', bg).onclick = async () => {
         const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Saving…'; $('#perr', bg).textContent = '';
