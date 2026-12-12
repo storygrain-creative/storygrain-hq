@@ -39,6 +39,22 @@ async function loadLink(t: string | null, ignoreExpiry = false) {
   if (data.coId && !data.deals?.companies?.name) { const { data: co } = await admin.from("companies").select("name").eq("id", data.coId).maybeSingle(); data.coName = co?.name || null; } else data.coName = data.deals?.companies?.name || null;
   return data;
 }
+const FREE_MAIL = /@(gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|me|mac|protonmail|proton|comcast|cox)\./i;
+const keyName = (v: string) => v.toLowerCase().replace(/[^a-z0-9]/g, "");
+async function adoptLead(name: string, email: string, business: string, b: any) {
+  const domain = !FREE_MAIL.test(email) ? email.split("@")[1] || "" : "";
+  const { data: all } = await admin.from("companies").select("id,name,domain,address");
+  let co = (all || []).find((c: any) => (domain && (c.domain || "").toLowerCase().replace(/^www\./, "") === domain) || (business && keyName(c.name) === keyName(business)));
+  if (!co) {
+    const { data } = await admin.from("companies").insert({ name: business || name, domain: domain || null, address: b.address || null, created_by: "Booking page" }).select("id").single();
+    co = data;
+  }
+  const { data: ex } = await admin.from("deals").select("id,stage").eq("company_id", co.id).neq("stage", "Lost").order("updated_at", { ascending: false }).limit(1).maybeSingle();
+  if (ex) return { companyId: co.id as string, dealId: ex.id as string, stage: ex.stage as string };
+  const { data: deal } = await admin.from("deals").insert({ name: business || name, company_id: co.id, stage: "Lead", package: "Undecided", times_contacted: 0, last_contacted: todayCT(), created_by: "Booking page" }).select("id,stage").single();
+  return { companyId: co.id as string, dealId: deal!.id as string, stage: "Lead" };
+}
+
 async function loadBooking(m: string | null) {
   if (!m) return null;
   const { data } = await admin.from("bookings").select("*, deals(id,name,stage,company_id,companies(name)), booking_links(*)").eq("manage_token", m).maybeSingle();
@@ -231,10 +247,17 @@ Deno.serve(async (req) => {
       attendees: [{ email, displayName: name }],
       reminders: { useDefault: true },
     });
+    // A general link from the Schedule page: whoever books lands in HQ as a company, contact and deal.
+    if (!link.deal_id && !link.coId && link.kind !== "shoot") {
+      const lead = await adoptLead(name, email, String(b.company || "").trim(), b);
+      link.coId = lead.companyId; link.deal_id = lead.dealId; link.deals = { company_id: lead.companyId, stage: lead.stage };
+      await admin.from("booking_links").update({ deal_id: lead.dealId }).eq("id", link.id);
+    }
     let personId = link.person_id;
     if (!personId && link.coId) {
       const { data: p } = await admin.from("people").select("id").eq("email", email).maybeSingle();
       personId = p?.id || (await admin.from("people").insert({ name, email, phone: b.phone || null, company_id: link.coId, created_by: "Booking page" }).select("id").single()).data?.id;
+      if (personId && link.deal_id) await admin.from("deal_people").upsert({ deal_id: link.deal_id, person_id: personId }, { onConflict: "deal_id,person_id", ignoreDuplicates: true });
     }
     const { data: bkRow } = await admin.from("bookings").insert({ link_id: link.id, deal_id: link.deal_id, company_id: link.coId, person_id: personId, name, email, phone: b.phone || null, address: b.address || null, notes: b.notes || null, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", kind: shoot ? "shoot" : "meeting", title: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}` }).select("id").single();
     if (link.coId && b.address) {

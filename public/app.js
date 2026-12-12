@@ -1149,7 +1149,7 @@ async function schedule() {
   ]);
   if (!v.isConnected) return;
   const d0 = new Date(); const days = [...Array(14)].map((_, i) => { const d = new Date(d0); d.setDate(d.getDate() + i + 1); return d; }).filter(d => d.getDay() % 6);
-  v.innerHTML = `<div class="grid g2">
+  v.innerHTML = `<div style="display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-bottom:14px"><span class="muted" style="font-size:13px">For someone who isn't in HQ yet</span><button class="btn sm" id="genlink">${icon('schedule').replace('<svg', '<svg width="15" height="15"')} Booking link</button></div><div class="grid g2">
     <div class="card"><h2>Open times for booking<span class="mono">next 2 weeks</span></h2>
       <p class="muted" style="margin:0 0 12px;font-size:13.5px">Booking links only offer times inside these windows. HQ also skips anything on the Storygrain calendar, keeps an hour clear around every meeting, and needs 24 hours' notice.</p>
       <form id="wf" style="display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:8px;align-items:end">
@@ -1162,6 +1162,7 @@ async function schedule() {
     <div class="card"><h2>Booked meetings<span class="mono">${books.length}</span></h2><div class="rows">
       ${books.map(b => meetingRow(b, true)).join('') || '<div class="empty">Nothing booked yet.</div>'}</div></div></div>`;
   bindMeetings(v, books, schedule);
+  $('#genlink', v).onclick = () => bookingLink(null, null, '', null);
   $('#wf', v).onsubmit = async (e) => {
     e.preventDefault();
     const day = $('#wd', v).value, s = $('#ws', v).value, en = $('#we', v).value;
@@ -1176,10 +1177,10 @@ async function bookingLink(dealId, personId, personEmail, companyName) {
   const [link] = await q(sb.from('booking_links').insert({ deal_id: dealId, person_id: personId || null, label: companyName }).select());
   const url = MEET_URL(link.token);
   const [{ count }] = [await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString())];
-  modal(`<h2>Booking link for ${esc(companyName || 'this deal')}</h2>
+  modal(`<h2>${companyName ? 'Booking link for ' + esc(companyName) : 'Booking link'}</h2>
     ${!count ? `<p style="color:var(--error)">No open times are set yet, so the link will show nothing. <a href="#/schedule">Add times first.</a></p>` : ''}
     <input class="input" id="bl" value="${url}" readonly onclick="this.select()">
-    <p class="muted" style="font-size:13px">Works for 2 weeks. When they book, the invite goes to their calendar and the Storygrain calendar, and this deal updates itself.</p>
+    <p class="muted" style="font-size:13px">Works for 2 weeks. When they book, the invite goes to their calendar and the Storygrain calendar, and ${dealId ? 'this deal updates itself' : 'HQ adds their business, contact and deal (or finds the ones already there)'}.</p>
     <div class="act"><a class="btn ghost" href="mailto:${esc(personEmail || '')}?subject=${encodeURIComponent('Pick a time to meet')}&body=${encodeURIComponent('Here\'s a link to grab a time that works for you: ' + url)}">Email it</a><button class="btn" id="cp">Copy link</button></div>`, (m) => {
     $('#cp', m).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Copied'); } catch { $('#bl', m).select(); } };
   });

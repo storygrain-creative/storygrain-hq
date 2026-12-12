@@ -90,6 +90,7 @@ function draw() {
     <div class="days" role="tablist">${days.map(d => { const dt = new Date(d + 'T12:00:00'); return `<button class="day ${d === day ? 'on' : ''}" data-d="${d}" role="tab"><span>${dt.toLocaleDateString('en-US', { weekday: 'short' })}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })}</span></button>`; }).join('')}</div>
     ${slot ? `<div class="picked"><span>${esc(longLbl(slot))}</span><button id="chg">Change</button></div>
       <form id="f">
+        ${!data.company && data.kind !== 'shoot' ? `<label for="bz">Business name</label><input id="bz" required autocomplete="organization">` : ''}
         <label for="n">Your name</label><input id="n" required autocomplete="name" value="${esc(data.name || '')}">
         <label for="e">Email</label><input id="e" type="email" required autocomplete="email" value="${esc(data.email || '')}">
         <label for="p">Phone (optional)</label><input id="p" type="tel" autocomplete="tel">
@@ -104,7 +105,7 @@ function draw() {
     c.querySelector('#chg').onclick = () => { slot = null; draw(); };
     c.querySelector('#f').onsubmit = async (e) => {
       e.preventDefault(); const go = c.querySelector('#go'); go.disabled = true; go.textContent = 'Booking…';
-      const body = { t, start: slot, name: c.querySelector('#n').value, email: c.querySelector('#e').value, phone: c.querySelector('#p').value, address: c.querySelector('#a').value, notes: c.querySelector('#o').value };
+      const body = { t, start: slot, name: c.querySelector('#n').value, email: c.querySelector('#e').value, phone: c.querySelector('#p').value, address: c.querySelector('#a').value, notes: c.querySelector('#o').value, company: c.querySelector('#bz')?.value || undefined };
       const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json();
       if (!r.ok) { c.querySelector('#m').textContent = j.error; go.disabled = false; go.textContent = 'Book this time'; if (r.status === 409) { slot = null; load(); } return; }
