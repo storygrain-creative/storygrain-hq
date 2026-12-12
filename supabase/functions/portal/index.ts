@@ -458,6 +458,39 @@ async function mediaFile(who: any, b: any) {
   return new Response(r.body, { headers: { ...cors, "content-type": meta.mimeType || "application/octet-stream", "x-file-name": encodeURIComponent(meta.name), "access-control-expose-headers": "x-file-name", ...(meta.size ? { "content-length": String(meta.size) } : {}) } });
 }
 
+// Before HQ deletes a company: stop its billing, trash its Drive folder and remove its portal sign-ins.
+// Real clients keep their Stripe customer (payment history); test clients are deleted outright.
+async function purge(who: any) {
+  if (!who.team) throw new Oops("Team only.", 403);
+  const done: string[] = [];
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id,stripe_subscription_id,is_test").eq("company_id", who.companyId).maybeSingle();
+  if (plan?.stripe_subscription_id && STRIPE_KEY) {
+    await stripe("DELETE", `subscriptions/${plan.stripe_subscription_id}`).catch((e) => { if (!/No such subscription|canceled/i.test(String(e))) throw e; });
+    done.push("billing stopped");
+  }
+  if (plan?.is_test && plan.stripe_customer_id && STRIPE_KEY) {
+    await stripe("DELETE", `customers/${plan.stripe_customer_id}`).catch((e) => { if (!/No such customer/i.test(String(e))) throw e; });
+  }
+  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  const { data: dels } = await admin.from("deliverables").select("drive_folder_id").eq("company_id", who.companyId).not("drive_folder_id", "is", null);
+  const folders = [co?.drive_folder_id, ...(dels || []).map((d: any) => d.drive_folder_id)].filter(Boolean) as string[];
+  if (folders.length && (await driveReady())) {
+    const tok = await gmailToken();
+    for (const id of folders) await gdrive(tok, `${DAPI}/${id}?fields=id`, { method: "PATCH", body: JSON.stringify({ trashed: true }) }).catch(() => {});
+    done.push("Drive folder trashed");
+  }
+  const { data: users } = await admin.from("client_users").select("email").eq("company_id", who.companyId);
+  const { data: team } = await admin.from("team_members").select("email");
+  const keep = new Set((team || []).map((t: any) => String(t.email).toLowerCase()));
+  const emails = (users || []).map((u: any) => String(u.email).toLowerCase()).filter((e) => !keep.has(e));
+  if (emails.length) {
+    const { data: list } = await admin.auth.admin.listUsers({ perPage: 1000 });
+    for (const u of list?.users || []) if (emails.includes(String(u.email).toLowerCase())) await admin.auth.admin.deleteUser(u.id);
+    done.push("portal logins removed");
+  }
+  return { ok: true, done };
+}
+
 // Shoot booking links we've shared to their portal that haven't been used yet.
 async function shootLinks(companyId: string) {
   const { data: links } = await admin.from("booking_links").select("id,token,duration_min,expires_at").eq("company_id", companyId).eq("kind", "shoot").eq("show_in_portal", true).gt("expires_at", new Date().toISOString());
@@ -720,6 +753,7 @@ Deno.serve(async (req) => {
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
     if (b.action === "billing_manage") return json(await billingManage(who, b));
     if (b.action === "invite") return json(await invite(who, b));
+    if (b.action === "purge") return json(await purge(who));
     if (b.action === "seen") {
       if (!who.team && ["content", "requests"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
       return json({ ok: true });

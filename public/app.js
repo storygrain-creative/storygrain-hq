@@ -573,16 +573,14 @@ const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
 function deleteCompany(co, n) {
   const lines = [n.deals && plural(n.deals, 'deal') + ' and its stage history', n.people && plural(n.people, 'person').replace('persons', 'people') + ' (and their outreach)', n.notes && plural(n.notes, 'note'),
     n.tasks && plural(n.tasks, 'task'), n.items && plural(n.items, 'deliverable'), n.mails && plural(n.mails, 'logged email') + ' (they stay in Gmail)',
-    n.books && plural(n.books, 'meeting') + (n.upcoming ? ` (${n.upcoming} upcoming: taken off the calendar and Google emails them the cancellation)` : '')].filter(Boolean);
+    n.books && plural(n.books, 'meeting') + (n.upcoming ? ` (${n.upcoming} upcoming: taken off the calendar and Google emails them the cancellation)` : ''),
+    n.portal && 'their client portal: logins, plan and requests. Billing stops and their Drive folder goes to the trash'].filter(Boolean);
   dangerModal(`Delete ${co.name}?`, lines, 'Mileage records stay, just unlinked.', async () => {
     const live = await q(sb.from('bookings').select('id').eq('company_id', co.id).eq('status', 'booked').eq('source', 'hq').gt('ends_at', new Date().toISOString()));
     for (const b of live) await meetingApi({ id: b.id, action: 'cancel' });
-    await q(sb.from('bookings').delete().eq('company_id', co.id));
-    const ids = (await q(sb.from('people').select('id').eq('company_id', co.id))).map(x => x.id);
-    await q(sb.from('emails').delete().eq('company_id', co.id));
-    if (ids.length) { await q(sb.from('emails').delete().in('person_id', ids)); await q(sb.from('people').delete().in('id', ids)); }
-    await q(sb.from('deals').delete().eq('company_id', co.id));
-    await q(sb.from('companies').delete().eq('id', co.id));
+    if (n.portal) await portalApi({ action: 'purge', as: co.id });
+    const { error } = await sb.rpc('delete_company', { cid: co.id });
+    if (error) return toast("Couldn't delete: " + error.message);
     toast(co.name + ' deleted'); location.hash = '#/companies';
   });
 }
@@ -783,7 +781,7 @@ async function companyPage(id) {
     $('#deldeal', v).onclick = async () => { if (!confirmBox('Delete this deal? The company, people, notes and emails stay.')) return; await q(sb.from('deals').delete().eq('id', deal.id)); reload(); };
   }
   $('#ap', v).onclick = () => personForm({ company_id: id });
-  $('#delco', v).onclick = () => deleteCompany(co, { people: p.length, deals: d.length, notes: notes.length, tasks: t.length, items: items.length, mails: mails.length, books: books.length, upcoming: upcoming.filter(b => b.source !== 'calendar').length });
+  $('#delco', v).onclick = () => deleteCompany(co, { people: p.length, deals: d.length, notes: notes.length, tasks: t.length, items: items.length, mails: mails.length, books: books.length, upcoming: upcoming.filter(b => b.source !== 'calendar').length, portal: !!(portal.plan || portal.users.length || co.drive_folder_id) });
   $('#enr', v).onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Looking…';
     const { data, error } = await sb.functions.invoke('enrich', { body: { id } });
     toast(error ? 'Couldn\'t look that up' : (data.results?.[0]?.note || 'Done')); reload(); };
