@@ -111,12 +111,14 @@ function home() {
   const first = (data.viewer.team ? '' : (data.viewer.name || '').split(' ')[0]);
   const hr = new Date().getHours();
   const hi = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const dueInv = (data.billing?.invoices || []).filter((i) => i.pay_url);
   const byDay = {};
   data.upcoming.forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
   v.innerHTML = `<div class="hello"><h1>${hi}${first ? ', ' + esc(first) : ''}.</h1>
     <p>${data.waiting.length ? `${data.waiting.length} thing${data.waiting.length > 1 ? 's are' : ' is'} ready for your review.` : `You're all caught up. Here's what's coming.`}</p></div>
   ${data.waiting.length ? `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Ready for your review<span class="mono">${data.waiting.length}</span></h2>
     ${data.waiting.map((w) => `<div class="item"><div class="t"><b>${esc(w.title)}</b><span>${esc(w.kind)}${w.due ? ` · please review by ${fmtDate(w.due)}` : ''}</span></div><button class="btn sm" data-rev="${w.id}">Review</button></div>`).join('')}</div>` : ''}
+  ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><a class="btn sm" href="${esc(i.pay_url)}" target="_blank" rel="noopener">Pay</a></div>`).join('')}</div>` : ''}
   <div class="grid g2">
     <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>
       ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><div class="date"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></div>
@@ -267,7 +269,7 @@ async function upload(list) {
 
 /* ---------- account ---------- */
 function account() {
-  const v = $('#v'), p = data.plan, a = data.agreement;
+  const v = $('#v'), p = data.plan, a = data.agreement, bl = data.billing;
   const includes = !p ? [] : [
     p.shoot_hours ? `${p.shoot_hours}-hour monthly shoot` : null,
     p.videos_included ? `${p.videos_included} short-form videos` : p.package === 'Full' ? 'Videos scoped to your monthly plan' : null,
@@ -292,13 +294,17 @@ function account() {
         <p class="hint" style="margin-top:12px">${a.in_minimum ? `You're in your first ${a.min_months} months.` : `You're past the minimum term.`} Paused months still count toward the minimum. You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
     </div>
     <div class="grid" style="align-content:start">
-      <div class="card"><h2>Billing</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(p.monthly_price)}</dd>${p.next_bill ? `<dt>Next bill</dt><dd>${fmtLong(p.next_bill)}</dd>` : ''}</dl>
-        <p class="hint" style="margin-top:12px">Ad spend isn't billed by us. If we run ads for you, Meta bills you directly.</p>
-        <div id="bill" style="margin-top:14px"><p class="hint">Invoices and payment are coming to this page soon.</p></div>` : `<p class="empty">Nothing to show yet.</p>`}</div>
+      <div class="card"><h2>Billing${bl?.set_up && bl.test ? '<span class="pill test">Test mode</span>' : ''}</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(bl?.next_amount ?? p.monthly_price)}</dd>${(bl?.set_up ? bl.next_bill : p.next_bill) ? `<dt>Next bill</dt><dd>${fmtLong(bl?.set_up ? bl.next_bill : p.next_bill)}</dd>` : ''}</dl>
+        ${bl?.set_up && bl.invoices?.length ? `<div class="list" style="margin-top:12px">${bl.invoices.map((i) => `<div class="li"><div class="t"><b>${money(i.total)}${i.period ? ` · ${monthName(i.period)}` : ''}</b><span>${i.number ? esc(i.number) + ' · ' : ''}${i.status === 'paid' ? 'Paid' : i.status === 'open' ? (i.due ? 'Due ' + fmtDate(i.due) : 'Due') : esc(i.status)}</span></div>
+          ${i.pay_url ? `<a class="btn sm" href="${esc(i.pay_url)}" target="_blank" rel="noopener">Pay</a>` : `<a class="lk" href="${esc(i.view_url)}" target="_blank" rel="noopener">Receipt</a>`}</div>`).join('')}</div>` : ''}
+        ${bl?.set_up ? `<button class="btn ghost sm" style="margin-top:14px" id="pm">Update payment method</button>` : `<p class="hint" style="margin-top:14px">Invoices and online payment will show up here once billing starts.</p>`}
+        ${bl?.error ? `<p class="hint">We couldn't load your invoices just now. Try again in a minute.</p>` : ''}
+        <p class="hint" style="margin-top:12px">Ad spend isn't billed by us. If we run ads for you, Meta bills you directly.</p>` : `<p class="empty">Nothing to show yet.</p>`}</div>
       <div class="card"><h2>Signed in</h2><p style="margin:0 0 14px">${esc(data.viewer.email)}</p>
         <div class="row"><button class="btn ghost sm" id="out">Sign out</button><a class="btn ghost sm" href="mailto:${data.contact.email}">Email us</a></div></div>
     </div></div>`;
   $('#chg') && ($('#chg').onclick = () => requestSheet('Change'));
+  $('#pm') && ($('#pm').onclick = async (e) => { if (viewOnly()) return; e.target.disabled = true; try { const r = await api('billing_portal', { return_url: HOME + '#account' }); location.href = r.url; } catch (err) { toast(err.message); e.target.disabled = false; } });
   $('#out').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
 }
 

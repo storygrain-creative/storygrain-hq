@@ -81,6 +81,80 @@ function loginEmail(name: string, link: string) {
   return { html, text };
 }
 
+/* ---------- Stripe (sandbox until the LLC is set up) ---------- */
+const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
+const PRICE: Record<string, string> = { Starter: "price_1Uim7ZRtzb4OsR01kbHTmsIO", Standard: "price_1Uim7aRtzb4OsR01jWESW95X", Full: "price_1Uim7bRtzb4OsR01YSbVtieA" };
+function form(obj: any, prefix = "", out: string[] = []) {
+  for (const [k, v] of Object.entries(obj)) {
+    if (v === undefined || v === null) continue;
+    const key = prefix ? `${prefix}[${k}]` : k;
+    if (typeof v === "object") form(v, key, out); else out.push(`${encodeURIComponent(key)}=${encodeURIComponent(String(v))}`);
+  }
+  return out.join("&");
+}
+async function stripe(method: string, path: string, body?: any) {
+  if (!STRIPE_KEY) throw new Oops("Billing isn't connected yet.");
+  const r = await fetch(`https://api.stripe.com/v1/${path}${method === "GET" && body ? "?" + form(body) : ""}`, {
+    method, headers: { authorization: `Bearer ${STRIPE_KEY}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": "2025-03-31.basil" },
+    body: method === "GET" ? undefined : form(body || {}) });
+  const j = await r.json();
+  if (!r.ok) throw new Error("Stripe: " + (j.error?.message || r.status));
+  return j;
+}
+async function billing(plan: any) {
+  if (!STRIPE_KEY) return { connected: false };
+  if (!plan?.stripe_customer_id) return { connected: true, set_up: false };
+  const [inv, sub] = await Promise.all([
+    stripe("GET", "invoices", { customer: plan.stripe_customer_id, limit: 12 }),
+    plan.stripe_subscription_id ? stripe("GET", `subscriptions/${plan.stripe_subscription_id}`).catch(() => null) : null,
+  ]);
+  const item = sub?.items?.data?.[0];
+  return {
+    connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"),
+    status: sub?.status || null,
+    next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
+    next_amount: item?.price?.unit_amount != null ? item.price.unit_amount / 100 : null,
+    invoices: (inv.data || []).filter((i: any) => i.status !== "draft").map((i: any) => ({
+      id: i.id, number: i.number, status: i.status, total: i.total / 100, amount_due: i.amount_remaining / 100,
+      created: new Date(i.created * 1000).toISOString().slice(0, 10), due: i.due_date ? new Date(i.due_date * 1000).toISOString().slice(0, 10) : null,
+      pay_url: i.status === "open" ? i.hosted_invoice_url : null, view_url: i.hosted_invoice_url, pdf: i.invoice_pdf,
+      period: i.lines?.data?.[0]?.period ? new Date(i.lines.data[0].period.start * 1000).toISOString().slice(0, 10) : null })),
+  };
+}
+async function billingPortal(who: any, b: any) {
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
+  const ret = clean(b.return_url, 300);
+  const s = await stripe("POST", "billing_portal/sessions", { customer: plan.stripe_customer_id, return_url: REDIRECTS.some((r) => ret.startsWith(r)) ? ret : REDIRECTS[0] });
+  return { url: s.url };
+}
+// Team only: create the Stripe customer and monthly subscription for a client.
+async function billingSetup(who: any, b: any) {
+  if (!who.team) throw new Oops("Team only.", 403);
+  const { data: plan } = await admin.from("client_plans").select("*").eq("company_id", who.companyId).maybeSingle();
+  if (!plan) throw new Oops("Set up their plan first.");
+  if (plan.stripe_subscription_id) throw new Oops("Billing is already set up for this client.");
+  const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
+  const { data: users } = await admin.from("client_users").select("email,name").eq("company_id", who.companyId).eq("active", true).order("created_at").limit(1);
+  const email = clean(b.email, 200).toLowerCase() || users?.[0]?.email;
+  if (!email) throw new Oops("Add a portal login or a billing email first.");
+  let customer = plan.stripe_customer_id;
+  if (!customer) {
+    const c = await stripe("POST", "customers", { name: co?.name, email, metadata: { hq_company_id: who.companyId, test_client: plan.is_test ? "yes" : "no" } });
+    customer = c.id;
+    await admin.from("client_plans").update({ stripe_customer_id: customer }).eq("company_id", who.companyId);
+  }
+  const listPrice = { Starter: 2000, Standard: 3500, Full: 6000 }[plan.package as string];
+  const standard = PRICE[plan.package] && Number(plan.monthly_price) === listPrice;
+  const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
+  const item = standard ? { price: PRICE[plan.package] } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
+  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId } };
+  if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
+  const sub = await stripe("POST", "subscriptions", params);
+  await admin.from("client_plans").update({ stripe_subscription_id: sub.id, updated_at: new Date().toISOString(), updated_by: who.name }).eq("company_id", who.companyId);
+  return { ok: true, message: b.start === "next_month" ? "Billing set up. The first invoice goes out on the 1st." : "Billing set up. The first invoice is out now." };
+}
+
 /* ---------- who's asking ---------- */
 async function caller(req: Request, as?: string) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -109,13 +183,14 @@ async function dashboard(who: any) {
   const histStart = addMonths(mStart, -5);
   const [{ data: co }, { data: plan }, { data: items }, { data: shoots }, { data: reqs }, { data: files }, { data: reports }] = await Promise.all([
     admin.from("companies").select("name").eq("id", id).single(),
-    admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test").eq("company_id", id).maybeSingle(),
+    admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle(),
     admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
     admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);
+  const bill = await billing(plan).catch((e) => { console.error(e); return { connected: true, error: true }; });
   if (!who.team && who.userId) await admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId);
 
   const work = (items || []).map((d: any) => ({ ...d, date: workDate(d), stage_label: STAGE_LABEL[d.stage] || d.stage }));
@@ -165,6 +240,7 @@ async function dashboard(who: any) {
       shoot_hours: plan.shoot_hours, videos_included: plan.videos_included, photos_included: plan.photos_included,
       next_bill: plan.status === "Active" ? addMonths(mStart, 1) : null } : null,
     agreement,
+    billing: bill,
     month: usage(mStart, mEnd),
     months,
     upcoming,
@@ -286,11 +362,13 @@ Deno.serve(async (req) => {
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
+    if (b.action === "billing_setup") return json(await billingSetup(who, b));
     if (who.team) throw new Oops("You're viewing this client's portal as the team, so this is view only.", 403);
     if (b.action === "review") return json(await review(who, b));
     if (b.action === "request") return json(await request(who, b));
     if (b.action === "upload_start") return json(await uploadStart(who, b));
     if (b.action === "upload_done") return json(await uploadDone(who, b));
+    if (b.action === "billing_portal") return json(await billingPortal(who, b));
     throw new Oops("Unknown action.");
   } catch (err) {
     if (err instanceof Oops) return json({ error: err.message }, err.status);

@@ -1489,9 +1489,10 @@ function portalCard(pt, isClient) {
   const open = pt.reqs.filter(r => r.status === 'Open');
   const nextShoots = pt.shoots.filter(x => x.status === 'Scheduled' && new Date(x.starts_at) > new Date()).reverse();
   return `<div class="card o6"><h2>Client portal${pl.is_test ? ' <span class="pill">Test</span>' : ''}<span class="mono">${esc(pl.package)} · ${pl.monthly_price ? '$' + Number(pl.monthly_price).toLocaleString() + '/mo' : ''}</span></h2>
-    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><a class="btn sm" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a><button class="btn sm ghost" id="pt-plan">Edit plan</button><button class="btn sm ghost" id="pt-shoot">+ Shoot</button><button class="btn sm ghost" id="pt-report">+ Report</button></div>
+    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><a class="btn sm" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a><button class="btn sm ghost" id="pt-plan">Edit plan</button><button class="btn sm ghost" id="pt-shoot">+ Shoot</button><button class="btn sm ghost" id="pt-report">+ Report</button>${pl.stripe_subscription_id ? '' : '<button class="btn sm ghost" id="pt-bill">Start billing</button>'}</div>
     <dl class="kv">
       <dt>Status</dt><dd>${esc(pl.status)}${pl.end_date ? ' · ends ' + fmtDate(pl.end_date) : ''}</dd>
+      <dt>Billing</dt><dd>${pl.stripe_subscription_id ? `Monthly in Stripe <span class="muted" style="font-size:12px">${esc(pl.stripe_subscription_id)}</span>` : '<span class="muted">Not set up</span>'}</dd>
       <dt>Started</dt><dd>${pl.start_date ? fmtDate(pl.start_date) + (minEnd ? ` · minimum through ${fmtDate(new Date(minEnd).toISOString().slice(0, 10))}` : '') : '<span class="muted">Not set</span>'}</dd>
       <dt>Each month</dt><dd>${[pl.shoot_hours ? pl.shoot_hours + ' hr shoot' : null, pl.videos_included ? pl.videos_included + ' videos' : 'videos per plan', pl.photos_included ? pl.photos_included + ' photos' : 'full photo library'].filter(Boolean).join(' · ')}</dd>
       <dt>Logins</dt><dd>${pt.users.map(u => `<div style="display:flex;gap:8px;align-items:center">${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}<span class="muted" style="font-size:12px">${u.last_seen_at ? 'seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'never signed in'}</span><button class="link" data-pt-user="${u.id}" style="font-size:12px;margin-left:auto">${u.active ? 'Turn off' : 'Turn on'}</button></div>`).join('') || '<span class="muted">None yet</span>'}
@@ -1606,6 +1607,18 @@ function bindPortal(v, pt, co, reload) {
     });
   };
   b('#pt-report', () => reportForm());
+  b('#pt-bill', () => {
+    const pl = pt.plan;
+    modal(`<h2>Start billing</h2><p class="muted" style="font-size:13.5px">Creates ${esc(co.name)} in Stripe with a monthly ${esc(pl.package)} subscription at $${Number(pl.monthly_price || 0).toLocaleString()}. Invoices are due in 7 days and they pay from their portal. Stripe is in test mode until the LLC is set up, so no real money moves.</p>
+      <form id="bf"><label>Billing email</label><input class="input" id="bf-e" type="email" value="${esc(pt.users[0]?.email || '')}">
+      <label>First invoice</label>${selectHtml('bf-s', ['On the 1st of next month', 'Now'], 'On the 1st of next month', false)}
+      <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Start billing</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      $('#bf', s).onsubmit = async (e) => { e.preventDefault(); const btn = $('button.btn:not(.ghost)', s); btn.disabled = true;
+        try { const j = await portalApi({ action: 'billing_setup', as: co.id, email: $('#bf-e', s).value.trim(), start: $('#bf-s', s).value === 'Now' ? 'now' : 'next_month' }); s.remove(); toast(j.message); reload(); }
+        catch (err) { toast(err.message); btn.disabled = false; } };
+    });
+  });
   $$('[data-pt-rep]', v).forEach(el => el.onclick = () => reportForm(pt.reports.find(x => x.id === el.dataset.ptRep)));
 }
 
