@@ -51,6 +51,8 @@ a{color:inherit}
 /* cards & grid */
 .grid{display:grid;gap:16px}
 .g4{grid-template-columns:repeat(4,1fr)}
+.g5{grid-template-columns:repeat(5,1fr)}
+@media(max-width:1180px){.g5{grid-template-columns:repeat(3,1fr)}}
 .g2{grid-template-columns:1.4fr 1fr}
 .g3{grid-template-columns:repeat(3,1fr)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:18px 20px}
@@ -219,7 +221,7 @@ textarea.edit{resize:vertical;min-height:60px}
   .tabbar a.on{color:var(--cream)}
   .tabbar a.on svg{color:var(--sage)}
   .crumb{display:none}
-  .g4{grid-template-columns:1fr 1fr;gap:10px}
+  .g4,.g5{grid-template-columns:1fr 1fr;gap:10px}
   .g2,.g3,.rec{grid-template-columns:1fr}
   .rec>:last-child{order:-1}
   .stat .n{font-size:26px}

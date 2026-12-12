@@ -282,6 +282,7 @@ async function home() {
   if (!v.isConnected) return;
   const open = d.filter(x => !['Lost','Active Client'].includes(x.stage));
   const pipeline = sumLabel(open) || '$0';
+  const booked = sumLabel(d.filter(x => x.stage === 'Active Client')) || '$0';
   const active = enr.filter(e => e.status === 'active');
   const replied = enr.filter(e => e.status === 'replied');
   const seqById = Object.fromEntries(seqs.map(s => [s.id, s]));
@@ -294,9 +295,10 @@ async function home() {
     <div class="rows">${inbound.map(inboundRow).join('')}</div></div>` : ''}
   ${owed.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--sage)"><h2>Log your miles<span class="mono">${owed.length} meeting${owed.length > 1 ? 's' : ''}</span></h2>
     <div class="rows">${owed.map(owedRow).join('')}</div></div>` : ''}
-  <div class="grid g4">
+  <div class="grid g5">
     <div class="card stat"><div class="n">${open.length}</div><div class="l mono muted">Open deals</div></div>
-    <div class="card stat"><div class="n" style="${pipeline.length > 12 ? 'font-size:22px' : ''}">${pipeline}</div><div class="l mono muted">Open pipeline</div></div>
+    <div class="card stat"><div class="n" style="${pipeline.length > 12 ? 'font-size:22px' : ''}">${pipeline}</div><div class="l mono muted">Open pipeline · not yet active</div></div>
+    <div class="card stat"><div class="n" style="${booked.length > 12 ? 'font-size:22px' : ''}">${booked}</div><div class="l mono muted">Active clients</div></div>
     <div class="card stat"><div class="n">${active.length}</div><div class="l mono muted">In outreach now</div></div>
     <div class="card stat"><div class="n">${replied.length}</div><div class="l mono muted">Replied to outreach</div></div>
   </div>
