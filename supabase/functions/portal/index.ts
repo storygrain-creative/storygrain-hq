@@ -150,6 +150,11 @@ async function billingSetup(who: any, b: any) {
   const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"] } };
   if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
   const sub = await stripe("POST", "subscriptions", params);
+  // Stripe holds a new invoice as a draft for about an hour. "Now" means now: finalize it so it's payable right away.
+  if (b.start !== "next_month" && sub.latest_invoice) {
+    const id = typeof sub.latest_invoice === "string" ? sub.latest_invoice : sub.latest_invoice.id;
+    await stripe("POST", `invoices/${id}/finalize`, {}).catch((e) => console.error(e));
+  }
   await admin.from("client_plans").update({ stripe_subscription_id: sub.id, updated_at: new Date().toISOString(), updated_by: who.name }).eq("company_id", who.companyId);
   return { ok: true, message: b.start === "next_month" ? "Billing set up. The first invoice goes out on the 1st." : "Billing set up. The first invoice is out now." };
 }
