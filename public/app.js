@@ -1776,9 +1776,8 @@ async function deliverableForm(d = {}, clients, onDone) {
       <div><label>Shoot date</label><input class="input" type="date" id="dv-shoot" value="${d.shoot_date || ''}"></div>
       <div><label>Due to client</label><input class="input" type="date" id="dv-due" value="${d.due || ''}"></div>
       <div><label>Post date</label><input class="input" type="date" id="dv-post" value="${d.post_date || ''}"></div>
-      <div><label>Link to files</label><input class="input" id="dv-asset" value="${esc(d.asset_url || '')}" placeholder="Drive or Frame.io link"></div>
       <div><label>Qty</label><input class="input" type="number" min="1" id="dv-qty" value="${d.qty || 1}" title="Number of photos in a set, or videos in this item"></div>
-      <div><label>Review link (client watches this)</label><input class="input" id="dv-rev" value="${esc(d.review_url || '')}" placeholder="Shown when it's in Client review"></div></div>
+      <div><label>Other review link</label><input class="input" id="dv-rev" value="${esc(d.review_url || '')}" placeholder="Only if not using Files (Frame.io, YouTube)"></div></div>
     <label>Notes</label><textarea id="dv-notes" style="min-height:80px">${esc(d.notes || '')}</textarea>
     ${editing && d.client_decision ? `<p class="muted" style="font-size:13px;margin:10px 0 0">Client ${d.client_decision === 'Approved' ? 'approved this' : 'asked for changes'}${d.client_reviewed_at ? ' on ' + fmtDate(d.client_reviewed_at.slice(0, 10)) : ''} in their portal.</p>` : ''}
 
@@ -1806,7 +1805,7 @@ async function deliverableForm(d = {}, clients, onDone) {
     $('#dvf', s).onsubmit = async (e) => {
       e.preventDefault();
       const row = { title: $('#dv-title', s).value.trim(), company_id: $('#dv-co', s).value, kind: $('#dv-kind', s).value, stage: $('#dv-stage', s).value, owner: $('#dv-owner', s).value || null,
-        shoot_date: $('#dv-shoot', s).value || null, due: $('#dv-due', s).value || null, post_date: $('#dv-post', s).value || null, asset_url: $('#dv-asset', s).value.trim() || null,
+        shoot_date: $('#dv-shoot', s).value || null, due: $('#dv-due', s).value || null, post_date: $('#dv-post', s).value || null, 
         notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked,
         qty: Math.max(1, Number($('#dv-qty', s).value) || 1), review_url: $('#dv-rev', s).value.trim() || null };
       if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row));
