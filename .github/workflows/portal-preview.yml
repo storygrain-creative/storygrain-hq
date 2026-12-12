@@ -24,7 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
-      - run: mkdir -p _site && cp -r portal/. _site/ && cp -r public _site/hq
+      - run: |
+          mkdir -p _site && cp -r portal/. _site/ && cp -r public _site/hq
+          for d in _site _site/hq; do sed -i "s/__BUILD__/${GITHUB_SHA::7}/" $d/index.html; echo ${GITHUB_SHA::7} > $d/version.txt; done
       - uses: actions/upload-pages-artifact@v3
         with:
           path: _site
