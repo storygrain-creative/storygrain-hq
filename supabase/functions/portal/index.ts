@@ -258,7 +258,12 @@ async function login(b: any) {
   const generic = { ok: true, message: "If that email has portal access, a sign-in link is on its way. Check your inbox." };
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Oops("Enter a valid email.");
   if (!REDIRECTS.some((r) => redirect === r || redirect.startsWith(r + "/"))) throw new Oops("Sign in from client.storygrain.co.");
-  const { data: cu } = await admin.from("client_users").select("id,name,active,last_link_at,link_count").eq("email", email).maybeSingle();
+  let { data: cu } = await admin.from("client_users").select("id,name,active,last_link_at,link_count").eq("email", email).maybeSingle();
+  if (!cu) {
+    // the team can sign in too, to use View as client
+    const { data: tm } = await admin.from("team_members").select("name").eq("email", email).maybeSingle();
+    if (tm) cu = { id: null, name: tm.name, active: true, last_link_at: null, link_count: 0 };
+  }
   if (!cu || !cu.active) return generic;
   const recent = cu.last_link_at && Date.now() - new Date(cu.last_link_at).getTime() < 3600e3;
   if (recent && cu.link_count >= 5) throw new Oops("That's a lot of sign-in links in an hour. Use the newest one in your inbox, or try again later.", 429);
@@ -268,7 +273,7 @@ async function login(b: any) {
   if (error || !link?.properties?.action_link) throw new Error("Link: " + (error?.message || "no link"));
   const mail = loginEmail(cu.name || "", link.properties.action_link);
   await sendMail(email, "Your Storygrain sign-in link", mail.html, mail.text);
-  await admin.from("client_users").update({ last_link_at: new Date().toISOString(), link_count: recent ? cu.link_count + 1 : 1 }).eq("id", cu.id);
+  if (cu.id) await admin.from("client_users").update({ last_link_at: new Date().toISOString(), link_count: recent ? cu.link_count + 1 : 1 }).eq("id", cu.id);
   return generic;
 }
 

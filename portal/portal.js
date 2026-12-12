@@ -1,0 +1,327 @@
+// Storygrain client portal (client.storygrain.co)
+// Clients never query the database directly: every read and write goes through the `portal` function,
+// which only returns their own company's client-safe data.
+import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+
+const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser
+const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
+const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
+const params = new URLSearchParams(location.search);
+const AS = params.get('as') || sessionStorage.getItem('sg-as') || '';
+if (params.get('as')) sessionStorage.setItem('sg-as', params.get('as'));
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const app = $('#app');
+let session = null, data = null, tab = 'home', month = null;
+
+const MARK = `<svg viewBox="0 0 232.42 460" aria-hidden="true"><path fill="currentColor" transform="translate(-33.213,-14.812) scale(0.96216)" d="M68.576,261.172C61.111,268.260 65.241,339.837 116.769,374.726C162.169,405.465 186.120,404.395 229.743,462.306C256.833,407.864 221.798,348.760 164.206,317.936C137.459,303.622 113.824,290.711 68.576,261.172ZM80.337,149.884C63.739,236.819 144.836,274.809 159.068,283.302C195.333,304.945 203.330,307.549 237.235,349.430C257.868,304.022 236.383,242.703 178.347,208.503C151.943,192.944 132.535,183.903 80.337,149.884ZM146.998,46.574C127.227,69.474 131.690,119.294 143.882,139.612C167.914,179.664 190.372,173.255 236.967,231.032C248.031,217.300 245.006,178.319 233.134,153.162C212.217,108.838 172.708,106.866 146.998,46.574Z"/></svg>`;
+const ICON = {
+  home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
+  content: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>',
+  requests: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/><path d="M9.5 10.5h7M9.5 13.5h4.5"/>',
+  files: '<path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/>',
+  account: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  ask: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>',
+};
+const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
+
+const D = (s) => new Date(s.length === 10 ? s + 'T12:00:00' : s);
+const fmtDate = (s, o = { month: 'short', day: 'numeric' }) => s ? D(s).toLocaleDateString('en-US', o) : '';
+const fmtLong = (s) => fmtDate(s, { month: 'long', day: 'numeric', year: 'numeric' });
+const fmtTime = (s) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
+const monthName = (s) => D(s).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+const money = (n) => n == null ? '' : '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 });
+const size = (b) => !b ? '' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => t.classList.remove('on'), 3200); }
+
+async function api(action, body = {}) {
+  const headers = { 'content-type': 'application/json', apikey: SUPABASE_KEY };
+  if (session) headers.authorization = 'Bearer ' + session.access_token;
+  const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action, as: AS || undefined, ...body }) });
+  const j = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }));
+  if (r.status === 401) { await sb.auth.signOut(); session = null; renderLogin('Your session ended. Sign in again.'); throw new Error('signed out'); }
+  if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.');
+  return j;
+}
+
+/* ---------- sign in ---------- */
+function renderLogin(msg = '') {
+  document.title = 'Sign in · Storygrain';
+  app.innerHTML = `<div class="login"><div class="box">
+    <a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a>
+    <h1>Client portal</h1>
+    <p>Enter the email we have on file and we'll send you a sign-in link.</p>
+    <form id="lf"><label for="em">Email</label><input class="input" id="em" type="email" autocomplete="email" required placeholder="you@company.com">
+    <button class="btn" style="width:100%;margin-top:14px" id="go">Email me a link</button>
+    <div class="err" id="lerr">${esc(msg)}</div></form>
+    <p class="hint" style="margin-top:18px">Need help? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a>.</p></div></div>`;
+  $('#lf').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $('#go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#lerr').textContent = '';
+    try {
+      const r = await api('login', { email: $('#em').value.trim(), redirect: HOME });
+      $('.box').innerHTML = `<a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a><h1>Check your email</h1><p>${esc(r.message)}</p><p class="hint" style="margin-top:14px">The link opens your portal in this browser. It expires in an hour.</p><button class="btn ghost" style="margin-top:18px" onclick="location.reload()">Use a different email</button>`;
+    } catch (err) { btn.disabled = false; btn.textContent = 'Email me a link'; $('#lerr').textContent = err.message; }
+  };
+}
+
+/* ---------- shell ---------- */
+const TABS = [['home', 'Home'], ['content', 'Content'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
+function shell() {
+  const waiting = data.waiting.length;
+  app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
+  <header class="bar"><div class="bar-in"><a class="logo" href="#home">${MARK}<b>StoryGrain</b></a>
+    <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
+    <nav class="tabs">${TABS.map(([k, l]) => `<a href="#${k}" data-t="${k}" class="${tab === k ? 'on' : ''}">${icon(k)}<span>${l}</span>${k === 'home' && waiting ? `<span class="ct">${waiting}</span>` : ''}</a>`).join('')}</nav></header>
+  <main class="wrap" id="v"></main>`;
+  ({ home, content, requests, files, account })[tab]();
+  window.scrollTo(0, 0);
+}
+function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
+window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && TABS.some(([k]) => k === t)) { tab = t; shell(); } });
+
+/* ---------- pieces ---------- */
+function meters(m, plan) {
+  const one = (label, used, planned, inc, unit, note) => {
+    const max = inc || Math.max(planned, used, 1);
+    const pct = (n) => Math.min(100, Math.round((n / max) * 100));
+    return `<div class="meter"><div class="top"><b>${label}</b><span class="n">${used}${inc ? ` <small>of ${inc}${unit}</small>` : `<small>${unit}</small>`}</span></div>
+      <div class="track"><i class="pl" style="width:${pct(planned)}%"></i><i class="dn" style="width:${pct(used)}%"></i></div>
+      <div class="sub">${note}</div></div>`;
+  };
+  const v = m.videos, p = m.photos, s = m.shoot_hours;
+  const out = [
+    one('Videos', v.delivered, v.planned, v.included, '', v.included ? `${v.delivered} delivered · ${Math.max(0, v.planned - v.delivered)} in progress${v.planned < v.included ? ` · ${v.included - v.planned} still to plan` : ''}` : `${v.delivered} delivered · ${Math.max(0, v.planned - v.delivered)} in progress · scoped to your monthly plan`),
+    one('Photos', p.delivered, p.planned, p.included, '', p.included ? `${p.delivered} delivered · ${Math.max(0, p.planned - p.delivered)} being edited` : `${p.delivered} delivered · full photo library`),
+    one('Shoot time', s.used, s.scheduled, s.included, ' hrs', `${s.used} hr${s.used === 1 ? '' : 's'} used · ${Math.max(0, s.scheduled - s.used)} scheduled${s.included && s.scheduled < s.included ? ` · ${s.included - s.scheduled} open` : ''}`),
+  ];
+  return `<div class="meters">${out.join('')}</div><div class="legend" style="margin-top:12px"><span><i style="background:var(--forest)"></i>Delivered</span><span><i style="background:var(--sage-soft)"></i>Planned</span></div>`;
+}
+const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
+
+/* ---------- home ---------- */
+function home() {
+  const v = $('#v');
+  const first = (data.viewer.team ? '' : (data.viewer.name || '').split(' ')[0]);
+  const hr = new Date().getHours();
+  const hi = hr < 12 ? 'Good morning' : hr < 17 ? 'Good afternoon' : 'Good evening';
+  const byDay = {};
+  data.upcoming.forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
+  v.innerHTML = `<div class="hello"><h1>${hi}${first ? ', ' + esc(first) : ''}.</h1>
+    <p>${data.waiting.length ? `${data.waiting.length} thing${data.waiting.length > 1 ? 's are' : ' is'} ready for your review.` : `You're all caught up. Here's what's coming.`}</p></div>
+  ${data.waiting.length ? `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Ready for your review<span class="mono">${data.waiting.length}</span></h2>
+    ${data.waiting.map((w) => `<div class="item"><div class="t"><b>${esc(w.title)}</b><span>${esc(w.kind)}${w.due ? ` · please review by ${fmtDate(w.due)}` : ''}</span></div><button class="btn sm" data-rev="${w.id}">Review</button></div>`).join('')}</div>` : ''}
+  <div class="grid g2">
+    <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(new Date().toISOString().slice(0, 10))} to ${fmtDate(new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10))}</span></h2>
+      ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><div class="date"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></div>
+        <div class="evs">${evs.map((e) => `<div class="ev"><span class="k ${e.type.split(' ')[0]}">${esc(e.type)}</span><div><b>${esc(e.title)}</b><span>${e.at ? fmtTime(e.at) + (e.detail ? ' · ' : '') : ''}${esc(e.detail || '')}</span></div></div>`).join('')}</div></div>`).join('')}</div>`
+        : `<p class="empty">Nothing scheduled in the next two weeks yet. We'll add shoots and post dates here as we plan them.</p>`}</div>
+    <div class="grid" style="align-content:start">
+      <div class="card"><h2>${monthName(data.month.start).split(' ')[0]} so far<a class="mono" href="#content" style="text-decoration:none">Details</a></h2>${meters(data.month, data.plan)}</div>
+      <div class="quick">
+        <button class="btn" data-q="Question">${icon('ask')}Ask a question</button>
+        <button class="btn" data-q="Add-on">${icon('plus')}Request an add-on</button>
+        <button class="btn" data-go="files">${icon('files')}Send us files</button></div>
+    </div></div>`;
+  $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
+  $$('[data-q]', v).forEach((b) => b.onclick = () => requestSheet(b.dataset.q));
+  $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
+}
+
+/* ---------- review ---------- */
+function sheet(html, bind) {
+  const bg = document.createElement('div'); bg.className = 'sheet-bg';
+  bg.innerHTML = `<div class="sheet" role="dialog" aria-modal="true">${html}</div>`;
+  bg.onclick = (e) => { if (e.target === bg) bg.remove(); };
+  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { bg.remove(); document.removeEventListener('keydown', k); } });
+  document.body.appendChild(bg); bind?.(bg); return bg;
+}
+const viewOnly = () => { if (data.viewer.team) { toast('View only. Clients do this from their own login.'); return true; } return false; };
+
+function reviewSheet(w) {
+  if (!w) return;
+  sheet(`<p class="mono muted" style="margin:0 0 6px">${esc(w.kind)}</p><h2>${esc(w.title)}</h2>
+    <p class="muted" style="margin:6px 0 16px">${w.due ? `Please review by ${fmtLong(w.due)}. ` : ''}Each piece includes one round of changes${w.rounds ? `, and this one has had ${w.rounds}` : ''}.</p>
+    ${w.review_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.review_url)}" target="_blank" rel="noopener">Watch it</a>` : `<p class="hint">We'll add a link to watch it here.</p>`}
+    <div id="chg" class="hide"><label for="fb">What would you like changed?</label><textarea id="fb" placeholder="Be as specific as you can. Timestamps help for videos."></textarea></div>
+    <div class="err" id="rerr"></div>
+    <div class="act" id="a1"><button class="btn ghost" id="ch">Request changes</button><button class="btn" id="ap">Approve</button></div>
+    <div class="act hide" id="a2"><button class="btn ghost" id="bk">Back</button><button class="btn" id="snd">Send changes</button></div>`, (bg) => {
+    const done = async (decision) => {
+      if (viewOnly()) return;
+      const btns = $$('button', bg); btns.forEach((b) => b.disabled = true);
+      try { const r = await api('review', { id: w.id, decision, feedback: $('#fb', bg).value }); bg.remove(); toast(r.message); await load(); }
+      catch (e) { $('#rerr', bg).textContent = e.message; btns.forEach((b) => b.disabled = false); }
+    };
+    $('#ap', bg).onclick = () => done('approve');
+    $('#ch', bg).onclick = () => { $('#chg', bg).classList.remove('hide'); $('#a1', bg).classList.add('hide'); $('#a2', bg).classList.remove('hide'); $('#fb', bg).focus(); };
+    $('#bk', bg).onclick = () => { $('#chg', bg).classList.add('hide'); $('#a1', bg).classList.remove('hide'); $('#a2', bg).classList.add('hide'); };
+    $('#snd', bg).onclick = () => done('changes');
+  });
+}
+
+/* ---------- content ---------- */
+function content() {
+  const v = $('#v');
+  const months = data.months.length ? data.months : [data.month];
+  if (!month || !months.some((m) => m.start === month)) month = months[0].start;
+  const m = months.find((x) => x.start === month);
+  const upcomingMonth = data.work.filter((d) => d.date && d.date > m.end).length;
+  const pieces = data.work.filter((d) => d.date && d.date >= m.start && d.date <= m.end).sort((a, b) => a.date.localeCompare(b.date));
+  const report = data.reports.find((r) => r.month.slice(0, 7) === m.start.slice(0, 7));
+  v.innerHTML = `<div class="hello"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
+  <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}</button>`).join('')}</div>
+  <div class="grid g2">
+    <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
+      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
+        <span>${esc(d.kind)} · ${d.post_date ? (d.stage === 'Posted' ? 'Posted ' : 'Goes live ') + fmtDate(d.post_date) : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
+        ${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : pillFor(d)}</div>`).join('')}</div>`
+        : `<p class="empty">Nothing planned for this month yet.</p>`}
+      ${month === months[0].start && upcomingMonth ? `<p class="hint" style="margin-top:12px">${upcomingMonth} more piece${upcomingMonth > 1 ? 's are' : ' is'} already planned for next month.</p>` : ''}</div>
+    <div class="grid" style="align-content:start">
+      <div class="card"><h2>Package use</h2>${meters(m, data.plan)}</div>
+      ${report ? `<div class="card"><h2>Monthly report</h2><div style="white-space:pre-wrap">${esc(report.summary || '')}</div>${report.link ? `<a class="btn ghost sm" style="margin-top:12px" href="${esc(report.link)}" target="_blank" rel="noopener">Open the full report</a>` : ''}</div>` : ''}
+    </div></div>`;
+  $$('[data-m]', v).forEach((b) => b.onclick = () => { month = b.dataset.m; content(); });
+  $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
+}
+
+/* ---------- requests ---------- */
+function requestSheet(kind = 'Question') {
+  let k = kind;
+  sheet(`<h2>${k === 'Add-on' ? 'Request an add-on' : 'Send us a request'}</h2><p class="muted" style="margin:4px 0 4px">We reply within one business day.</p>
+    <form id="rf"><label>What kind?</label><div class="seg">${['Question', 'Add-on', 'Change', 'Other'].map((x) => `<button type="button" data-k="${x}" class="${x === k ? 'on' : ''}">${x}</button>`).join('')}</div>
+    <div id="ao" class="${k === 'Add-on' ? '' : 'hide'}"><label for="addon">Which add-on?</label><select id="addon">${data.addons.map((a) => `<option value="${esc(a.name)}">${esc(a.name)} · ${esc(a.price)}</option>`).join('')}</select>
+      <p class="hint">Add-on prices are partner rates. We'll confirm the details before anything's added to your bill.</p></div>
+    <label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="${k === 'Add-on' ? 'Optional' : 'A few words'}">
+    <label for="body">Details</label><textarea id="body" placeholder="Anything that helps us get it right."></textarea>
+    <div class="err" id="qerr"></div>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send">Send</button></div></form>`, (bg) => {
+    $$('[data-k]', bg).forEach((b) => b.onclick = () => { k = b.dataset.k; $$('[data-k]', bg).forEach((x) => x.classList.toggle('on', x === b)); $('#ao', bg).classList.toggle('hide', k !== 'Add-on'); $('#subj', bg).placeholder = k === 'Add-on' ? 'Optional' : 'A few words'; });
+    $('#cx', bg).onclick = () => bg.remove();
+    $('#rf', bg).onsubmit = async (e) => {
+      e.preventDefault(); if (viewOnly()) return;
+      const btn = $('#send', bg); btn.disabled = true; $('#qerr', bg).textContent = '';
+      try { const r = await api('request', { kind: k, addon: k === 'Add-on' ? $('#addon', bg).value : null, subject: $('#subj', bg).value, body: $('#body', bg).value }); bg.remove(); toast(r.message); await load(); }
+      catch (err) { $('#qerr', bg).textContent = err.message; btn.disabled = false; }
+    };
+  });
+}
+function requests() {
+  const v = $('#v');
+  v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons and changes. Everything you've sent us lives here.</p></div>
+  <div class="row" style="margin-bottom:18px"><button class="btn" id="nq">${icon('ask')}Ask a question</button><button class="btn ghost" id="na">${icon('plus')}Request an add-on</button></div>
+  <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t"><b>${esc(r.subject)}</b>
+      <span>${esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
+      ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
+      ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
+      <span class="pill ${r.status === 'Done' ? 'sage' : 'warn'}">${r.status === 'Done' ? 'Done' : 'Open'}</span></div>`).join('')}</div>`
+    : `<p class="empty">No requests yet. Ask us anything, anytime.</p>`}</div>
+  <p class="hint" style="margin-top:14px">Prefer email? <a href="mailto:${data.contact.email}">${data.contact.email}</a> works too.</p>`;
+  $('#nq').onclick = () => requestSheet('Question');
+  $('#na').onclick = () => requestSheet('Add-on');
+}
+
+/* ---------- files ---------- */
+function files() {
+  const v = $('#v');
+  v.innerHTML = `<div class="hello"><h1>Files</h1><p>Send us logos, photos, product shots or anything we should use. Only you and Storygrain can see these.</p></div>
+  <label class="drop" id="dz"><input type="file" id="fi" multiple hidden><b>Drop files here</b><span class="muted">or tap to choose. Up to 50 MB each. For bigger videos, send a Google Drive or Dropbox link in a request.</span></label>
+  <div id="ups" class="list" style="margin-top:10px"></div>
+  <div class="sec"><h2>Sent to Storygrain<span class="mono muted">${data.files.length}</span></h2>
+  <div class="card">${data.files.length ? `<div class="list">${data.files.map((f) => `<div class="li"><div class="t"><b>${esc(f.name)}</b><span>${size(f.size)} · ${fmtDate(f.created_at.slice(0, 10))}${f.uploaded_by ? ' · ' + esc(f.uploaded_by) : ''}</span></div><button class="btn ghost sm" data-f="${f.id}">Download</button></div>`).join('')}</div>` : `<p class="empty">Nothing uploaded yet.</p>`}</div></div>`;
+  const dz = $('#dz'), fi = $('#fi');
+  fi.onchange = () => upload([...fi.files]);
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
+  dz.ondragleave = () => dz.classList.remove('over');
+  dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); upload([...e.dataTransfer.files]); };
+  $$('[data-f]', v).forEach((b) => b.onclick = async () => { try { const r = await api('file_url', { id: b.dataset.f }); location.href = r.url; } catch (e) { toast(e.message); } });
+}
+async function upload(list) {
+  if (!list.length || viewOnly()) return;
+  const box = $('#ups'); let ok = 0;
+  for (const f of list) {
+    const row = document.createElement('div'); row.className = 'li';
+    row.innerHTML = `<div class="t"><b>${esc(f.name)}</b><span>${size(f.size)}</span><div class="prog"><i></i></div></div>`; box.prepend(row);
+    const bar = $('.prog i', row), note = $('span', row);
+    try {
+      if (f.size > 50 * 1024 * 1024) throw new Error('Over 50 MB. Send a Drive or Dropbox link in a request instead.');
+      bar.style.width = '15%';
+      const s = await api('upload_start', { name: f.name, size: f.size, mime: f.type });
+      bar.style.width = '35%';
+      const { error } = await sb.storage.from('client-files').uploadToSignedUrl(s.path, s.token, f, { contentType: f.type || 'application/octet-stream' });
+      if (error) throw new Error(error.message);
+      bar.style.width = '85%';
+      await api('upload_done', { path: s.path, name: f.name, size: f.size, mime: f.type });
+      bar.style.width = '100%'; note.textContent = size(f.size) + ' · sent'; ok++;
+    } catch (e) { note.innerHTML = `<span class="err">${esc(e.message)}</span>`; bar.parentElement.remove(); }
+  }
+  if (ok) { toast(`${ok} file${ok > 1 ? 's' : ''} sent. Thanks!`); await load(false); files(); }
+}
+
+/* ---------- account ---------- */
+function account() {
+  const v = $('#v'), p = data.plan, a = data.agreement;
+  const includes = !p ? [] : [
+    p.shoot_hours ? `${p.shoot_hours}-hour monthly shoot` : null,
+    p.videos_included ? `${p.videos_included} short-form videos` : p.package === 'Full' ? 'Videos scoped to your monthly plan' : null,
+    p.photos_included ? `${p.photos_included} edited photos` : p.package === 'Full' ? 'Full photo library' : null,
+    p.package === 'Starter' ? 'Captions and suggested post dates, delivered ready to post' : null,
+    ['Standard', 'Full'].includes(p.package) ? 'Monthly content calendar and planning call' : null,
+    ['Standard', 'Full'].includes(p.package) ? 'Scheduled and published to Instagram and Facebook' : null,
+    p.package === 'Full' ? 'Quarterly campaign planning, ad management and a monthly performance review' : null,
+  ].filter(Boolean);
+  v.innerHTML = `<div class="hello"><h1>Account</h1><p>Your plan, agreement and billing.</p></div>
+  <div class="grid g2">
+    <div class="grid" style="align-content:start">
+      <div class="card"><h2>Your plan${p?.is_test ? '<span class="pill test">Test</span>' : ''}</h2>
+        ${p ? `<div class="row" style="align-items:baseline;margin-bottom:12px"><span style="font-size:28px;font-weight:800">${esc(p.package)}</span><span class="muted">${money(p.monthly_price)}/month</span></div>
+        <ul class="inc">${includes.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
+        <button class="btn ghost sm" style="margin-top:14px" id="chg">Ask about changing my plan</button>` : `<p class="empty">We're setting up your plan. Check back soon.</p>`}</div>
+      <div class="card"><h2>Agreement</h2>${a ? `<dl class="kv">
+        <dt>Started</dt><dd>${fmtLong(a.start_date)}</dd>
+        <dt>Minimum term</dt><dd>${a.min_months} months, through ${fmtLong(a.min_end)}</dd>
+        <dt>After that</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>
+        ${a.status !== 'Active' ? `<dt>Status</dt><dd>${esc(a.status)}${a.end_date ? ' · ends ' + fmtLong(a.end_date) : ''}</dd>` : ''}</dl>
+        <p class="hint" style="margin-top:12px">${a.in_minimum ? `You're in your first ${a.min_months} months.` : `You're past the minimum term.`} Paused months still count toward the minimum. You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
+    </div>
+    <div class="grid" style="align-content:start">
+      <div class="card"><h2>Billing</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(p.monthly_price)}</dd>${p.next_bill ? `<dt>Next bill</dt><dd>${fmtLong(p.next_bill)}</dd>` : ''}</dl>
+        <p class="hint" style="margin-top:12px">Ad spend isn't billed by us. If we run ads for you, Meta bills you directly.</p>
+        <div id="bill" style="margin-top:14px"><p class="hint">Invoices and payment are coming to this page soon.</p></div>` : `<p class="empty">Nothing to show yet.</p>`}</div>
+      <div class="card"><h2>Signed in</h2><p style="margin:0 0 14px">${esc(data.viewer.email)}</p>
+        <div class="row"><button class="btn ghost sm" id="out">Sign out</button><a class="btn ghost sm" href="mailto:${data.contact.email}">Email us</a></div></div>
+    </div></div>`;
+  $('#chg') && ($('#chg').onclick = () => requestSheet('Change'));
+  $('#out').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
+}
+
+/* ---------- boot ---------- */
+async function load(render = true) {
+  data = await api('dashboard');
+  document.title = `${data.company.name} · Storygrain`;
+  if (render) shell();
+}
+async function boot() {
+  const hashErr = new URLSearchParams(location.hash.slice(1)).get('error_description');
+  const { data: s } = await sb.auth.getSession();
+  session = s.session;
+  sb.auth.onAuthStateChange((_e, ns) => { session = ns; });
+  if (!session) return renderLogin(hashErr ? 'That link expired or was already used. Send yourself a new one.' : '');
+  const t = location.hash.slice(1);
+  tab = TABS.some(([k]) => k === t) ? t : 'home';
+  if (!TABS.some(([k]) => k === t)) history.replaceState(null, '', location.pathname + location.search + '#home');
+  app.innerHTML = `<div class="wrap"><div class="skel"></div></div>`;
+  try { await load(); }
+  catch (e) {
+    if (e.message === 'signed out') return;
+    app.innerHTML = `<div class="login"><div class="box"><a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a><h1>Hmm.</h1><p>${esc(e.message)}</p><button class="btn ghost" style="margin-top:16px" id="so">Sign out</button></div></div>`;
+    $('#so').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
+  }
+}
+boot();
