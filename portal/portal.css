@@ -244,3 +244,4 @@ textarea{min-height:110px;resize:vertical}
 .vnav{all:unset;cursor:pointer;position:absolute;top:50%;transform:translateY(-50%);width:44px;height:44px;border-radius:50%;background:rgba(241,237,230,.14);color:var(--cream);display:grid;place-items:center;font-size:30px;line-height:1}
 .vnav:hover{background:rgba(241,237,230,.26)}
 .vnav.prev{left:6px}.vnav.next{right:6px}
+#v:not(.picking) .album .selall{display:none}
