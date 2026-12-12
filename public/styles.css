@@ -348,3 +348,10 @@ input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-wi
 .bar .bt i{display:block;height:100%;border-radius:5px;min-width:2px}
 .bar .bn{white-space:nowrap}
 @media (max-width:600px){.bar{grid-template-columns:110px minmax(0,1fr)}.bar .bn{grid-column:1/-1;font-size:12.5px;margin-top:-6px}}
+
+.tlink{text-decoration:none;color:inherit}
+.tlink:hover{text-decoration:underline;text-decoration-thickness:2px;text-underline-offset:4px}
+.fbbox{border:1px solid var(--line);background:var(--card);border-radius:10px;padding:12px 14px;margin:0 0 12px}
+.fbbox.open{border-color:var(--forest)}
+.fbr{padding:6px 0;border-top:1px solid var(--line)}
+.fbr:first-of-type{border-top:0}

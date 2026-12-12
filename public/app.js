@@ -393,19 +393,6 @@ async function taskModal(id) {
 }
 // Reply to a question or add-on request from the client portal. The reply shows under it in their portal.
 const KIND_LABEL = { Revision: 'Changes to a deliverable', Change: 'Plan change', 'Add-on': 'Add-on request', Question: 'Question', Other: 'Other' };
-// Send a revised deliverable back to the client, with an optional note. The database closes the revision request and its task.
-function sendBack(d, r, onDone) {
-  modal(`<h2>Send back for review</h2><p class="muted" style="font-size:13.5px">${esc(d.title)} goes back to Client review in their portal. Add a note if it helps.</p>
-    <form id="sbf"><label>Note to the client (optional)</label><textarea id="sb-n" style="min-height:80px" placeholder="Updated the music and trimmed the intro.">${esc(r?.reply || '')}</textarea>
-    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Send back</button></div></form>`, (s) => {
-    $('#cx', s).onclick = () => s.remove();
-    $('#sbf', s).onsubmit = async (e) => { e.preventDefault();
-      const note = $('#sb-n', s).value.trim();
-      if (r && note) await q(sb.from('client_requests').update({ reply: note }).eq('id', r.id));
-      await q(sb.from('deliverables').update({ stage: 'Client review' }).eq('id', d.id));
-      s.remove(); toast('Sent back for review'); onDone?.(); };
-  });
-}
 async function openRevision(r, onDone) {
   const [d] = await q(sb.from('deliverables').select('*').eq('id', r.deliverable_id));
   if (!d) return replyRequest(r, onDone, true);
@@ -1722,7 +1709,7 @@ async function delivery(clientId, openId) {
   if (!v.isConnected) return;
   $('#ndv').onclick = () => deliverableForm({ company_id: clientId }, clients, () => delivery(clientId));
   const client = clients.find(c => c.id === clientId);
-  if (client) setTitle(client.name);
+  if (client) { setTitle(client.name); $$('.top h1, .mtop h1').forEach(h => h.innerHTML = `<a class="tlink" href="#/companies/${client.id}" title="Open the company page">${esc(client.name)}</a>`); }
   const [plan] = clientId ? await q(sb.from('client_plans').select('*').eq('company_id', clientId)) : [null];
   const mShoots = clientId ? await q(sb.from('shoots').select('starts_at,hours,status').eq('company_id', clientId).neq('status', 'Cancelled')) : [];
   if (!v.isConnected) return;
@@ -1748,7 +1735,7 @@ async function delivery(clientId, openId) {
     <div class="card stat"><div class="n">${thisMonth.filter(i => i.stage === 'Posted').length}</div><div class="l mono muted">Posted this month</div></div>
     <div class="card stat"><div class="n">${items.filter(i => i.stage === 'Client review').length}</div><div class="l mono muted">Waiting on client</div></div>
     <div class="card stat"><div class="n">${items.filter(late).length}</div><div class="l mono muted">Past due</div></div></div>
-  <div class="toolbar">${client ? `<a class="btn sm ghost" href="#/companies/${client.id}">${esc(client.name)} company page</a>` : ''}<span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
+  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
   <div class="board">${DSTAGES.map(sg => { const col = items.filter(i => i.stage === sg); return `<div class="col" data-stage="${sg}"><h3>${sg}<span class="mono">${col.length}</span></h3>
     ${col.map((i, n) => `<div class="deal" draggable="true" data-id="${i.id}" style="animation-delay:${n * 40}ms"><b>${esc(i.title)}</b>
       ${!clientId ? `<div class="ns"><a href="#/companies/${i.company_id}" data-stop>${esc(i.companies?.name || '')}</a></div>` : '<div style="height:8px"></div>'}
@@ -1774,9 +1761,11 @@ async function deliverableForm(d = {}, clients, onDone) {
   const comps = await db.companies();
   const [rev] = editing ? await q(sb.from('client_requests').select('*').eq('deliverable_id', d.id).eq('status', 'Open').order('created_at', { ascending: false }).limit(1)) : [];
   modal(`<h2>${editing ? 'Edit deliverable' : 'New deliverable'}</h2>${editing && d.company_id ? `<p style="margin:-4px 0 8px;font-size:13px"><a class="link" href="#/companies/${d.company_id}">${esc(comps.find(c => c.id === d.company_id)?.name || 'Company page')}</a></p>` : ''}
-    ${rev ? `<div class="note" style="border:1px solid var(--forest);border-radius:10px;padding:12px 14px;margin-bottom:10px"><b>The client asked for changes</b> <span class="muted" style="font-size:12.5px">${fmtDate(rev.created_at.slice(0, 10))}</span><div style="white-space:pre-wrap;margin:4px 0 8px">${esc(rev.body || '')}</div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap"><button type="button" class="btn sm" id="dv-rev-reply">Reply</button><button type="button" class="btn sm ghost" id="dv-rev-back">Send back for review</button></div>
-      <p class="muted" style="font-size:12px;margin:6px 0 0">Make the changes, upload the new files below, then Send back for review. That closes the request and the task.</p></div>` : ''}
+    ${editing && (d.client_feedback || rev) ? `<div class="fbbox ${rev ? 'open' : ''}"><div style="display:flex;align-items:baseline;gap:8px"><b>${rev ? 'The client asked for changes' : 'Client feedback'}</b>${d.client_decision === 'Approved' ? '<span class="pill">Approved</span>' : ''}</div>
+      ${(d.client_feedback || '').split('\n---\n').filter(Boolean).map(x => { const m = x.match(/^(\d{4}-\d{2}-\d{2}) \(([^)]*)\): ([\s\S]*)$/); return `<div class="fbr"><span class="muted" style="font-size:12px">${m ? fmtDate(m[1]) + ' · ' + esc(m[2]) : ''}</span><div style="white-space:pre-wrap">${esc(m ? m[3] : x)}</div></div>`; }).join('')}
+      ${rev ? `<label style="margin-top:10px">Reply (they see it in their portal)</label><textarea id="dv-rr" style="min-height:70px" placeholder="Fixed the link, take another look.">${esc(rev.reply || '')}</textarea>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button type="button" class="btn sm" id="dv-rev-back">Send back for review</button><button type="button" class="btn sm ghost" id="dv-rev-reply">Just reply</button></div>
+        <p class="muted" style="font-size:12px;margin:6px 0 0">Send back for review moves it to Client review with your reply and closes the request and task. Just reply answers a question but keeps the request open.</p>` : ''}</div>` : ''}
     <form id="dvf">
     <label>What is it?</label><input class="input" id="dv-title" required value="${esc(d.title || '')}" placeholder="Reel: behind the counter">
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -1792,7 +1781,7 @@ async function deliverableForm(d = {}, clients, onDone) {
       <div><label>Review link (client watches this)</label><input class="input" id="dv-rev" value="${esc(d.review_url || '')}" placeholder="Shown when it's in Client review"></div></div>
     <label>Notes</label><textarea id="dv-notes" style="min-height:80px">${esc(d.notes || '')}</textarea>
     ${editing && d.client_decision ? `<p class="muted" style="font-size:13px;margin:10px 0 0">Client ${d.client_decision === 'Approved' ? 'approved this' : 'asked for changes'}${d.client_reviewed_at ? ' on ' + fmtDate(d.client_reviewed_at.slice(0, 10)) : ''} in their portal.</p>` : ''}
-    ${editing && d.client_feedback ? `<label>Client feedback</label><div class="note md" style="margin:0">${md(d.client_feedback)}</div>` : ''}
+
     <label>Files</label>${editing ? `<div class="dvfiles"><div id="dv-files" class="muted" style="font-size:13px">Loading files…</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label class="btn sm ghost" style="margin:0;cursor:pointer"><input type="file" id="dv-up" multiple hidden>Upload to Google Drive</label>
       <a class="link" id="dv-folder" target="_blank" rel="noopener" style="font-size:13px;${d.drive_folder_url ? '' : 'display:none'}" href="${esc(d.drive_folder_url || '#')}">Open folder</a></div>
@@ -1804,8 +1793,14 @@ async function deliverableForm(d = {}, clients, onDone) {
     $('#cx', s).onclick = () => s.remove();
     if (editing) deliverableFiles(s, d);
     if (rev) {
-      $('#dv-rev-reply', s).onclick = () => { s.remove(); replyRequest(rev, onDone); };
-      $('#dv-rev-back', s).onclick = () => { s.remove(); sendBack(d, rev, onDone); };
+      const reply = async (back) => {
+        const note = $('#dv-rr', s).value.trim();
+        if (!back && !note) return toast('Write a reply first');
+        await q(sb.from('client_requests').update({ reply: note || null }).eq('id', rev.id));
+        if (back) await q(sb.from('deliverables').update({ stage: 'Client review' }).eq('id', d.id));
+        s.remove(); toast(back ? 'Sent back for review' : 'Reply saved. They see it in their portal.'); onDone?.(); };
+      $('#dv-rev-back', s).onclick = () => reply(true);
+      $('#dv-rev-reply', s).onclick = () => reply(false);
     }
     if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); s.remove(); onDone?.(); };
     $('#dvf', s).onsubmit = async (e) => {
