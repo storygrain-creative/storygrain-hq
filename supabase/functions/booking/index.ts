@@ -34,6 +34,9 @@ async function loadLink(t: string | null, ignoreExpiry = false) {
   if (!t) return null;
   const { data } = await admin.from("booking_links").select("*, deals(id,name,stage,company_id,companies(name)), people(id,name,email)").eq("token", t).maybeSingle();
   if (!data || (!ignoreExpiry && new Date(data.expires_at) < new Date())) return null;
+  // shoot links belong to a company directly (clients may have no open deal)
+  data.coId = data.company_id || data.deals?.company_id || null;
+  if (data.coId && !data.deals?.companies?.name) { const { data: co } = await admin.from("companies").select("name").eq("id", data.coId).maybeSingle(); data.coName = co?.name || null; } else data.coName = data.deals?.companies?.name || null;
   return data;
 }
 async function loadBooking(m: string | null) {
@@ -68,8 +71,8 @@ async function openSlots(link: any, tok: string, ignore?: { start: number; end: 
 }
 
 const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
-const description = (name: string, notes: string | null, m: string) =>
-  `Meeting with Storygrain Creative (Eric Wendt & Austin Asay).\n\n${notes ? "Notes from " + name + ": " + notes + "\n\n" : ""}Need to reschedule or cancel? ${manageUrl(m)}\n\nQuestions? Reply to this invite or email ${TEAM}.`;
+const description = (name: string, notes: string | null, m: string, shoot = false, hours = 0) =>
+  `${shoot ? `Storygrain shoot day (${hours} hours) with Eric Wendt & Austin Asay.` : "Meeting with Storygrain Creative (Eric Wendt & Austin Asay)."}\n\n${notes ? "Notes from " + name + ": " + notes + "\n\n" : ""}Need to reschedule or cancel? ${manageUrl(m)}\n\nQuestions? Reply to this invite or email ${TEAM}.`;
 
 async function teamMember(req: Request) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -97,7 +100,7 @@ Deno.serve(async (req) => {
       if (m) {
         const bk = await loadBooking(m);
         if (!bk) return json({ error: "We couldn't find that meeting. Email hello@storygrain.co and we'll sort it out." }, 404);
-        const out: any = { company: bk.deals?.companies?.name || null, name: bk.name, email: bk.email, starts_at: bk.starts_at, when: fmt(new Date(bk.starts_at)), address: bk.address, status: bk.status, duration: bk.booking_links?.duration_min || 30, tz: TZ };
+        const out: any = { company: bk.deals?.companies?.name || null, name: bk.name, email: bk.email, starts_at: bk.starts_at, when: fmt(new Date(bk.starts_at)), address: bk.address, status: bk.status, duration: bk.booking_links?.duration_min || 30, kind: bk.kind || "meeting", tz: TZ };
         if (bk.status === "booked" && new Date(bk.starts_at) > new Date() && bk.booking_links) {
           out.slots = await openSlots(bk.booking_links, await token(), { start: new Date(bk.starts_at).getTime(), end: new Date(bk.ends_at).getTime() });
         }
@@ -106,7 +109,7 @@ Deno.serve(async (req) => {
       const link = await loadLink(url.searchParams.get("t"));
       if (!link) return json({ error: "This booking link has expired. Reply to our email and we'll send a new one." }, 404);
       const slots = await openSlots(link, await token());
-      return json({ company: link.deals?.companies?.name || null, name: link.people?.name || null, email: link.people?.email || null, duration: link.duration_min, slots, tz: TZ });
+      return json({ company: link.coName, name: link.people?.name || null, email: link.people?.email || null, duration: link.duration_min, kind: link.kind, slots, tz: TZ });
     }
 
     const b = await req.json();
@@ -115,6 +118,30 @@ Deno.serve(async (req) => {
     if (b.staff) {
       const who = await teamMember(req);
       if (!who) return json({ error: "Sign in to HQ first." }, 401);
+      // A shoot added by hand in HQ: put it on the Storygrain calendar so booking links skip that time.
+      if (b.action === "shoot_event") {
+        const { data: sh } = await admin.from("shoots").select("*, companies(name)").eq("id", b.shoot_id).maybeSingle();
+        if (!sh) return json({ error: "That shoot is gone." }, 404);
+        const tok = await token();
+        const { data: link } = sh.booking_id ? await admin.from("bookings").select("id,gcal_event_id").eq("id", sh.booking_id).maybeSingle() : { data: null };
+        const start = new Date(sh.starts_at), end = new Date(start.getTime() + Number(sh.hours) * 3600e3);
+        if (sh.status === "Cancelled") {
+          if (link?.gcal_event_id) await cal(tok, `calendars/primary/events/${link.gcal_event_id}`, undefined, "DELETE");
+          if (link) await admin.from("bookings").update({ status: "cancelled" }).eq("id", link.id);
+          return json({ ok: true });
+        }
+        const body = { summary: `Storygrain shoot: ${sh.companies?.name || ""}`, location: sh.location || undefined, description: sh.details || "", start: { dateTime: start.toISOString(), timeZone: TZ }, end: { dateTime: end.toISOString(), timeZone: TZ } };
+        if (link?.gcal_event_id) {
+          await cal(tok, `calendars/primary/events/${link.gcal_event_id}`, body, "PATCH");
+          await admin.from("bookings").update({ starts_at: start.toISOString(), ends_at: end.toISOString(), address: sh.location }).eq("id", link.id);
+        } else {
+          const ev = await cal(tok, "calendars/primary/events", body);
+          const m = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((x) => x.toString(16).padStart(2, "0")).join("");
+          const { data: bkRow } = await admin.from("bookings").insert({ company_id: sh.company_id, name: who, email: TEAM, address: sh.location, notes: sh.details, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", kind: "shoot", shoot_id: sh.id, title: body.summary }).select("id").single();
+          await admin.from("shoots").update({ booking_id: bkRow?.id || null }).eq("id", sh.id);
+        }
+        return json({ ok: true });
+      }
       const { data: bk } = await admin.from("bookings").select("*, deals(id,name,stage,company_id,companies(name))").eq("id", b.id).maybeSingle();
       if (!bk) return json({ error: "That meeting is already gone." }, 404);
       const future = bk.status === "booked" && new Date(bk.ends_at) > new Date();
@@ -162,6 +189,7 @@ Deno.serve(async (req) => {
       if (b.action === "cancel") {
         if (bk.gcal_event_id) await cal(tok, `calendars/primary/events/${bk.gcal_event_id}?sendUpdates=all`, undefined, "DELETE");
         await admin.from("bookings").update({ status: "cancelled" }).eq("id", bk.id);
+        if (bk.shoot_id) await admin.from("shoots").update({ status: "Cancelled" }).eq("id", bk.shoot_id);
         const reason = String(b.reason || "").trim();
         await dealNote(bk, `Meeting cancelled by ${bk.name}`, `They cancelled the ${fmt(new Date(bk.starts_at))} meeting using their link.${reason ? "\n\n**Reason:** " + reason : ""}`,
           { next_step: `They cancelled the ${fmt(new Date(bk.starts_at))} meeting. Follow up to rebook.` });
@@ -175,6 +203,7 @@ Deno.serve(async (req) => {
         const start = new Date(b.start), end = new Date(start.getTime() + link.duration_min * 60e3);
         if (bk.gcal_event_id) await cal(tok, `calendars/primary/events/${bk.gcal_event_id}?sendUpdates=all`, { start: { dateTime: start.toISOString(), timeZone: TZ }, end: { dateTime: end.toISOString(), timeZone: TZ } }, "PATCH");
         await admin.from("bookings").update({ starts_at: start.toISOString(), ends_at: end.toISOString(), reminder_sent_at: null, mileage_done: false }).eq("id", bk.id);
+        if (bk.shoot_id) await admin.from("shoots").update({ starts_at: start.toISOString() }).eq("id", bk.shoot_id);
         await dealNote(bk, `Meeting moved to ${fmt(start)}`, `${bk.name} moved the meeting from ${fmt(new Date(bk.starts_at))} to **${fmt(start)}** Central.`,
           { next_step: `Meeting ${fmt(start)}${bk.address ? " at " + bk.address : ""}` });
         return json({ ok: true, when: fmt(start) });
@@ -191,24 +220,31 @@ Deno.serve(async (req) => {
     const slots = await openSlots(link, tok);
     if (!slots.includes(b.start)) return json({ error: "That time was just taken. Pick another one." }, 409);
     const start = new Date(b.start), end = new Date(start.getTime() + link.duration_min * 60e3);
-    const company = link.deals?.companies?.name || b.company || name;
+    const company = link.coName || b.company || name;
+    const shoot = link.kind === "shoot", hours = link.duration_min / 60;
     const m = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((x) => x.toString(16).padStart(2, "0")).join("");
     const ev = await cal(tok, "calendars/primary/events?sendUpdates=all", {
-      summary: `Storygrain + ${company}`,
+      summary: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}`,
       location: b.address || undefined,
-      description: description(name, b.notes || null, m),
+      description: description(name, b.notes || null, m, shoot, hours),
       start: { dateTime: start.toISOString(), timeZone: TZ }, end: { dateTime: end.toISOString(), timeZone: TZ },
       attendees: [{ email, displayName: name }],
       reminders: { useDefault: true },
     });
     let personId = link.person_id;
-    if (!personId && link.deals?.company_id) {
+    if (!personId && link.coId) {
       const { data: p } = await admin.from("people").select("id").eq("email", email).maybeSingle();
-      personId = p?.id || (await admin.from("people").insert({ name, email, phone: b.phone || null, company_id: link.deals.company_id, created_by: "Booking page" }).select("id").single()).data?.id;
+      personId = p?.id || (await admin.from("people").insert({ name, email, phone: b.phone || null, company_id: link.coId, created_by: "Booking page" }).select("id").single()).data?.id;
     }
-    await admin.from("bookings").insert({ link_id: link.id, deal_id: link.deal_id, company_id: link.deals?.company_id || null, person_id: personId, name, email, phone: b.phone || null, address: b.address || null, notes: b.notes || null, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", title: `Storygrain + ${company}` });
-    if (link.deals?.company_id && b.address) {
-      await admin.from("companies").update({ address: b.address }).eq("id", link.deals.company_id).is("address", null);
+    const { data: bkRow } = await admin.from("bookings").insert({ link_id: link.id, deal_id: link.deal_id, company_id: link.coId, person_id: personId, name, email, phone: b.phone || null, address: b.address || null, notes: b.notes || null, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", kind: shoot ? "shoot" : "meeting", title: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}` }).select("id").single();
+    if (link.coId && b.address) {
+      await admin.from("companies").update({ address: b.address }).eq("id", link.coId).is("address", null);
+    }
+    if (shoot && link.coId) {
+      const { data: sh } = await admin.from("shoots").insert({ company_id: link.coId, starts_at: start.toISOString(), hours, location: b.address || null, details: b.notes || null, status: "Scheduled", booking_id: bkRow?.id || null, created_by: name }).select("id").single();
+      if (sh && bkRow) await admin.from("bookings").update({ shoot_id: sh.id }).eq("id", bkRow.id);
+      await admin.from("notes").insert({ company_id: link.coId, person_id: personId, created_by: "Booking page", title: `Shoot booked: ${fmt(start)}`, body: `**${name}** booked their shoot day: ${fmt(start)} Central, ${hours} hours${b.address ? ", at " + b.address : ""}.${b.notes ? "\n\n**Their notes:** " + b.notes : ""}` });
+      return json({ ok: true, when: fmt(start), duration: link.duration_min, kind: "shoot", manage: manageUrl(m) });
     }
     if (link.deal_id) {
       await admin.from("notes").insert({ deal_id: link.deal_id, company_id: link.deals?.company_id, person_id: personId, created_by: "Booking page", title: `Meeting booked: ${fmt(start)}`, body: `**${name}** (${email}${b.phone ? ", " + b.phone : ""}) booked through the Storygrain link.\n\n- **When:** ${fmt(start)} Central, ${link.duration_min} min\n- **Where:** ${b.address || "not given"}${b.notes ? "\n- **Their notes:** " + b.notes : ""}` });

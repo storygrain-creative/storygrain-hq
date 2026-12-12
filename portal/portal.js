@@ -76,7 +76,7 @@ function renderLogin(msg = '') {
 /* ---------- shell ---------- */
 const TABS = [['home', 'Home'], ['content', 'Content'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
 function shell() {
-  const waiting = data.waiting.length;
+  const waiting = data.waiting.length + (data.shoot_links || []).length;
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
   <header class="bar"><div class="bar-in"><a class="logo" href="#home">${LOGO}</a>
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
@@ -130,6 +130,7 @@ function home() {
     <p>${data.waiting.length ? `${data.waiting.length} thing${data.waiting.length > 1 ? 's are' : ' is'} ready for your review.` : `You're all caught up. Here's what's coming.`}</p></div>
   ${data.waiting.length ? `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Ready for your review<span class="mono">${data.waiting.length}</span></h2>
     ${data.waiting.map((w) => `<div class="item"><div class="t"><b>${esc(w.title)}</b><span>${esc(w.kind)}${w.due ? ` · please review by ${fmtDate(w.due)}` : ''}</span></div><button class="btn sm" data-rev="${w.id}">Review</button></div>`).join('')}</div>` : ''}
+  ${(data.shoot_links || []).map((l) => `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Pick your shoot day</h2><div class="item"><div class="t"><b>${l.hours}-hour shoot</b><span>Choose a time that works by ${fmtDate(l.expires)}. We'll send a calendar invite.</span></div><a class="btn sm" href="${esc(l.url)}" target="_blank" rel="noopener">Pick a time</a></div></div>`).join('')}
   ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><button class="btn sm" data-pay="${i.id}">Pay</button></div>`).join('')}</div>` : ''}
   <div class="grid g2">
     <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>

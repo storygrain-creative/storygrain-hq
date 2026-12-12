@@ -78,7 +78,8 @@ async function load() {
   try { const r = await fetch(API + '?t=' + encodeURIComponent(t || '')); data = await r.json(); if (!r.ok) throw new Error(data.error); }
   catch (e) { c.innerHTML = `<p style="margin:0">${esc(e.message || 'This link isn\'t working.')}</p>`; return; }
   if (data.company) { document.getElementById('eb').textContent = 'Storygrain × ' + data.company; }
-  document.getElementById('sub').textContent = `A ${data.duration}-minute meeting. Eric and Austin will come to you. Times are Central.`;
+  if (data.kind === 'shoot') { document.getElementById('h').textContent = 'Pick your shoot day'; document.getElementById('sub').textContent = `A ${data.duration / 60}-hour shoot. Eric and Austin will come to you. Times are Central.`; }
+  else document.getElementById('sub').textContent = `A ${data.duration}-minute meeting. Eric and Austin will come to you. Times are Central.`;
   if (!data.slots.length) { c.innerHTML = `<p style="margin:0">We don't have open times right now. Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a> and we'll find one.</p>`; return; }
   day = dayKey(data.slots[0]); draw();
 }
@@ -92,8 +93,8 @@ function draw() {
         <label for="n">Your name</label><input id="n" required autocomplete="name" value="${esc(data.name || '')}">
         <label for="e">Email</label><input id="e" type="email" required autocomplete="email" value="${esc(data.email || '')}">
         <label for="p">Phone (optional)</label><input id="p" type="tel" autocomplete="tel">
-        <label for="a">Where should we meet?</label><input id="a" placeholder="Your business address" autocomplete="street-address" required>
-        <label for="o">Anything we should know? (optional)</label><textarea id="o"></textarea>
+        <label for="a">${data.kind === 'shoot' ? 'Where are we shooting?' : 'Where should we meet?'}</label><input id="a" placeholder="Your business address" autocomplete="street-address" required>
+        <label for="o">${data.kind === 'shoot' ? 'Anything we should plan for? (optional)' : 'Anything we should know? (optional)'}</label><textarea id="o"></textarea>
         <button class="btn" id="go">Book this time</button><div class="msg" id="m"></div>
       </form>`
       : `<div class="times">${todays.map(s => `<button class="time" data-s="${s}">${timeLbl(s)}</button>`).join('')}</div>`}`;
@@ -113,21 +114,21 @@ function draw() {
   }
 }
 async function manage() {
-  document.getElementById('h').textContent = 'Your meeting';
+  document.getElementById('h').textContent = 'Your booking';
   let r, d;
   try { r = await fetch(API + '?m=' + encodeURIComponent(mTok)); d = await r.json(); if (!r.ok) throw new Error(d.error); }
   catch (e) { c.innerHTML = `<p style="margin:0">${esc(e.message || 'We couldn\'t find that meeting.')}</p>`; return; }
   if (d.company) document.getElementById('eb').textContent = 'Storygrain × ' + d.company;
   const past = new Date(d.starts_at) < new Date();
-  if (d.status !== 'booked') { document.getElementById('sub').textContent = ''; c.innerHTML = `<p style="margin:0">This meeting was cancelled. Want to find a new time? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a>.</p>`; return; }
-  document.getElementById('sub').textContent = past ? 'This meeting already happened.' : 'Need a different time? Pick one below, or cancel.';
+  if (d.status !== 'booked') { document.getElementById('sub').textContent = ''; c.innerHTML = `<p style="margin:0">This was cancelled. Want to find a new time? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a>.</p>`; return; }
+  document.getElementById('sub').textContent = past ? 'This already happened.' : 'Need a different time? Pick one below, or cancel.';
   const card = `<div class="picked"><span>${esc(d.when)} Central${d.address ? ' · ' + esc(d.address) : ''}</span></div>`;
   if (past) { c.innerHTML = card; return; }
   data = { slots: d.slots || [], duration: d.duration };
   let mode = 'menu';
   const render = () => {
     if (mode === 'menu') {
-      c.innerHTML = card + `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn" id="rs">Pick a new time</button><button class="btn ghostb" id="cn">Cancel meeting</button></div>`;
+      c.innerHTML = card + `<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:14px"><button class="btn" id="rs">Pick a new time</button><button class="btn ghostb" id="cn">Cancel</button></div>`;
       c.querySelector('#rs').onclick = () => { if (!data.slots.length) { c.querySelector('#rs').textContent = 'No open times right now. Email us.'; return; } mode = 'pick'; day = dayKey(data.slots[0]); slot = null; render(); };
       c.querySelector('#cn').onclick = () => { mode = 'cancel'; render(); };
     } else if (mode === 'cancel') {
@@ -143,7 +144,7 @@ async function manage() {
       const days = [...new Set(data.slots.map(dayKey))];
       const todays = data.slots.filter(s => dayKey(s) === day);
       c.innerHTML = `<div class="days" role="tablist">${days.map(x => { const dt = new Date(x + 'T12:00:00'); return `<button class="day ${x === day ? 'on' : ''}" data-d="${x}"><span>${dt.toLocaleDateString('en-US', { weekday: 'short' })}</span><b>${dt.getDate()}</b><span>${dt.toLocaleDateString('en-US', { month: 'short' })}</span></button>`; }).join('')}</div>
-        ${slot ? `<div class="picked"><span>Move to ${esc(longLbl(slot))}</span><button id="chg">Change</button></div><button class="btn" id="go" style="margin-top:12px">Move my meeting</button><div class="msg" id="m"></div>`
+        ${slot ? `<div class="picked"><span>Move to ${esc(longLbl(slot))}</span><button id="chg">Change</button></div><button class="btn" id="go" style="margin-top:12px">Move it</button><div class="msg" id="m"></div>`
         : `<div class="times">${todays.map(x => `<button class="time" data-s="${x}">${timeLbl(x)}</button>`).join('')}</div>`}
         <p style="margin-top:14px"><button class="link" id="bk" style="background:none;border:0;padding:0;color:inherit;text-decoration:underline;cursor:pointer">Back</button></p>`;
       c.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { day = b.dataset.d; slot = null; render(); });
@@ -153,7 +154,7 @@ async function manage() {
         c.querySelector('#chg').onclick = () => { slot = null; render(); };
         c.querySelector('#go').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Moving…';
           const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ m: mTok, action: 'reschedule', start: slot }) });
-          const j = await r.json(); if (!r.ok) { c.querySelector('#m').textContent = j.error; e.target.disabled = false; e.target.textContent = 'Move my meeting'; return; }
+          const j = await r.json(); if (!r.ok) { c.querySelector('#m').textContent = j.error; e.target.disabled = false; e.target.textContent = 'Move it'; return; }
           document.getElementById('sub').textContent = '';
           c.innerHTML = `<div class="done"><div class="check">✓</div><h2 style="margin:0 0 6px">Moved</h2><p class="muted" style="margin:0">You're now set for ${esc(j.when)} Central. Your calendar invite has been updated.</p></div>`; };
       }

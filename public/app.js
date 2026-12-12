@@ -705,6 +705,7 @@ async function companyPage(id) {
     ${co.phone ? `<a class="muted" href="tel:${esc(co.phone.replace(/[^+\d]/g, ''))}">${esc(co.phone)}</a>` : ''}
     <span class="hubact">
       ${deal ? `<button class="btn sm" id="blink">${sm('schedule')} Booking link</button><button class="btn sm ghost" id="touch">Log a touch</button>` : ''}
+      ${portal.plan ? `<button class="btn sm ghost" id="shootlink">${sm('schedule')} Schedule shoot</button>` : ''}
       ${isClient || items.length ? `<a class="btn sm ghost" href="#/delivery/${id}">${sm('delivery')} Delivery</a>` : ''}
     </span>
   </div>
@@ -790,6 +791,7 @@ async function companyPage(id) {
   const rqm = $('#rqmore', v); if (rqm) toggleMore(rqm, () => $$('.rqi', v).filter((x, n) => x.dataset.extra === '1'), `Show all ${portal.reqs.length}`);
   bindGo(v); bindNotes(v, reload); bindTaskChecks(v); bindTaskAdd(v, reload);
   bindPortal(v, portal, { id, name: co.name, people: p, deal }, reload);
+  if ($('#shootlink', v)) $('#shootlink', v).onclick = () => shootLink({ id, name: co.name, people: p }, portal, reload);
 }
 
 // One timeline per company: notes, touches, email, stage moves, meetings, deliverables, miles. Newest first.
@@ -1137,7 +1139,7 @@ function ctToIso(ymd, hm) {
 const CT = 'America/Chicago';
 const fmtT = (d) => new Date(d).toLocaleTimeString('en-US', { timeZone: CT, hour: 'numeric', minute: '2-digit' });
 const fmtD = (d) => new Date(d).toLocaleDateString('en-US', { timeZone: CT, weekday: 'short', month: 'short', day: 'numeric' });
-const MEET_URL = (t) => `${location.origin}/meet/${t}`;
+const MEET_URL = (t) => `https://hq.storygrain.co/meet/${t}`;
 async function schedule() {
   const v = shell('schedule', 'Schedule');
   const now = new Date().toISOString();
@@ -1180,6 +1182,33 @@ async function bookingLink(dealId, personId, personEmail, companyName) {
     <p class="muted" style="font-size:13px">Works for 2 weeks. When they book, the invite goes to their calendar and the Storygrain calendar, and this deal updates itself.</p>
     <div class="act"><a class="btn ghost" href="mailto:${esc(personEmail || '')}?subject=${encodeURIComponent('Pick a time to meet')}&body=${encodeURIComponent('Here\'s a link to grab a time that works for you: ' + url)}">Email it</a><button class="btn" id="cp">Copy link</button></div>`, (m) => {
     $('#cp', m).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Copied'); } catch { $('#bl', m).select(); } };
+  });
+}
+
+// A booking link for a client's shoot day. Same open times and calendar as meetings, so nothing double-books.
+function shootLink(co, pt, onDone) {
+  const ppl = co.people.filter(x => x.email);
+  const def = pt.users.find(u => u.active)?.email;
+  modal(`<h2>Schedule a shoot</h2><form id="slf">
+    <div style="display:grid;grid-template-columns:1fr 2fr;gap:10px"><div><label>Hours</label><input class="input" id="sl-h" type="number" step="0.5" min="1" max="10" value="${pt.plan?.shoot_hours || 2}"></div>
+    <div><label>Who's booking</label><select class="input" id="sl-p">${ppl.map(x => `<option value="${x.id}" ${x.email.toLowerCase() === def ? 'selected' : ''}>${esc(x.name)} · ${esc(x.email)}</option>`).join('') || '<option value="">Anyone with the link</option>'}</select></div></div>
+    <label class="chk" style="margin-top:14px!important"><input type="checkbox" id="sl-portal" checked> Also show it in their client portal</label>
+    <p class="muted" style="font-size:12.5px;margin:8px 0 0">Uses the open times on the Schedule page and skips anything already on the Storygrain calendar. Needs 48 hours' notice. The link works for 2 weeks.</p>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Make the link</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#slf', s).onsubmit = async (e) => { e.preventDefault();
+      const hours = Number($('#sl-h', s).value) || 2, pid = $('#sl-p', s).value || null, person = ppl.find(x => x.id === pid);
+      const [link] = await q(sb.from('booking_links').insert({ kind: 'shoot', company_id: co.id, person_id: pid, label: co.name + ' shoot', duration_min: Math.round(hours * 60), min_notice_hours: 48, show_in_portal: $('#sl-portal', s).checked }).select());
+      const url = MEET_URL(link.token);
+      const [{ count }] = [await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString())];
+      s.remove(); onDone?.();
+      modal(`<h2>Shoot link for ${esc(co.name)}</h2>${!count ? `<p style="color:var(--error)">No open times are set yet, so the link will show nothing. <a href="#/schedule">Add times first.</a></p>` : ''}
+        <input class="input" id="bl" value="${url}" readonly onclick="this.select()">
+        <p class="muted" style="font-size:13px">${hours}-hour shoot. When they pick a time it goes on both calendars and shows up as their next shoot in HQ.${link.show_in_portal ? ' It\'s also on their portal Home.' : ''}</p>
+        <div class="act"><a class="btn ghost" href="mailto:${esc(person?.email || '')}?subject=${encodeURIComponent('Pick your shoot day')}&body=${encodeURIComponent('Here\'s a link to pick a time for your next Storygrain shoot (' + hours + ' hours): ' + url)}">Email it</a><button class="btn" id="cp">Copy link</button></div>`, (m) => {
+        $('#cp', m).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Copied'); } catch { $('#bl', m).select(); } };
+      });
+    };
   });
 }
 
@@ -1712,11 +1741,17 @@ function bindPortal(v, pt, co, reload) {
       ${x.id ? `<label>Status</label>${selectHtml('sh-st', ['Scheduled', 'Done', 'Cancelled'], x.status, false)}` : ''}
       <div class="act">${x.id ? '<button type="button" class="btn danger sm" id="sh-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Save</button></div></form>`, (s) => {
       $('#cx', s).onclick = () => s.remove();
-      if (x.id) $('#sh-del', s).onclick = async () => { if (!confirmBox('Delete this shoot?')) return; await q(sb.from('shoots').delete().eq('id', x.id)); s.remove(); reload(); };
+      if (x.id) $('#sh-del', s).onclick = async () => { if (!confirmBox('Delete this shoot? It comes off the calendar too.')) return;
+        await q(sb.from('shoots').update({ status: 'Cancelled' }).eq('id', x.id));
+        await fetch(SUPABASE_URL + '/functions/v1/booking', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ staff: true, action: 'shoot_event', shoot_id: x.id }) }).catch(() => {});
+        await q(sb.from('shoots').delete().eq('id', x.id)); s.remove(); reload(); };
       $('#shf', s).onsubmit = async (e) => { e.preventDefault();
         const row = { company_id: co.id, starts_at: new Date($('#sh-at', s).value).toISOString(), hours: Number($('#sh-h', s).value) || 2, location: $('#sh-l', s).value.trim() || null, details: $('#sh-d', s).value.trim() || null };
-        if (x.id) await q(sb.from('shoots').update({ ...row, status: $('#sh-st', s).value }).eq('id', x.id)); else await q(sb.from('shoots').insert({ ...row, created_by: who }));
-        s.remove(); toast('Saved'); reload(); };
+        let id = x.id;
+        if (x.id) await q(sb.from('shoots').update({ ...row, status: $('#sh-st', s).value }).eq('id', x.id)); else id = (await q(sb.from('shoots').insert({ ...row, created_by: who }).select('id')))[0]?.id;
+        s.remove(); toast('Saved');
+        if (id) fetch(SUPABASE_URL + '/functions/v1/booking', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ staff: true, action: 'shoot_event', shoot_id: id }) }).catch(() => {});
+        reload(); };
     });
   };
   b('#pt-shoot', () => shootForm());

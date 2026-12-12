@@ -360,6 +360,15 @@ async function mediaUrl(companyId: string) {
   } catch (e) { console.error("media", e); return null; }
 }
 
+// Shoot booking links we've shared to their portal that haven't been used yet.
+async function shootLinks(companyId: string) {
+  const { data: links } = await admin.from("booking_links").select("id,token,duration_min,expires_at").eq("company_id", companyId).eq("kind", "shoot").eq("show_in_portal", true).gt("expires_at", new Date().toISOString());
+  if (!links?.length) return [];
+  const { data: used } = await admin.from("bookings").select("link_id").in("link_id", links.map((l: any) => l.id)).eq("status", "booked");
+  const taken = new Set((used || []).map((u: any) => u.link_id));
+  return links.filter((l: any) => !taken.has(l.id)).map((l: any) => ({ url: `https://hq.storygrain.co/meet/${l.token}`, hours: l.duration_min / 60, expires: l.expires_at.slice(0, 10) }));
+}
+
 /* ---------- who's asking ---------- */
 async function caller(req: Request, as?: string) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -460,6 +469,7 @@ async function dashboard(who: any) {
     files: files || [],
     reports: reports || [],
     addons: ADDONS,
+    shoot_links: await shootLinks(id),
     contact: { email: TEAM },
     media_url: await mediaUrl(id),
   };
