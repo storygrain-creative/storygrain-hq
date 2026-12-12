@@ -1,5 +1,6 @@
 # Preview of the client portal on GitHub Pages (no Netlify deploy needed).
 # https://storygrain-creative.github.io/storygrain-hq/
+# Turned on Dec 11, 2026 (Settings > Pages > Source: GitHub Actions).
 name: Portal preview
 on:
   push:
