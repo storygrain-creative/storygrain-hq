@@ -88,7 +88,12 @@ const header = (msg: any, name: string) => (msg.payload?.headers || []).find((x:
 
 /* ---------- Gmail sync: log every email with known contacts, queue unknown senders ---------- */
 const FREEMAIL = /@(gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|me|cox|proton|protonmail)\./i;
-const AUTOMATED = /(no-?reply|noreply|notifications?|mailer|newsletter|digest|support@|billing|receipts?|updates?@|marketing@.*(hubspot|mailchimp)|calendar-notification|accounts\.google|googlemail|attio|netlify|supabase|stripe|github|facebookmail|linkedin\.com|instagram)/i;
+// Mail sent by a system rather than a person: reports, auto-replies, mailing lists.
+const machineMail = (m: any) => {
+  const auto = (header(m, "Auto-Submitted") || "").toLowerCase();
+  return (auto && auto !== "no") || /^(bulk|list|junk)$/i.test(header(m, "Precedence") || "") || !!header(m, "List-Id") || /^Report Domain:/i.test(header(m, "Subject") || "");
+};
+const AUTOMATED = /(no-?reply|noreply|notifications?|mailer|dmarc|postmaster|bounce|newsletter|digest|support@|billing|receipts?|updates?@|marketing@.*(hubspot|mailchimp)|calendar-notification|accounts\.google|googlemail|attio|netlify|supabase|stripe|github|facebookmail|linkedin\.com|instagram)/i;
 const parseAddrs = (v: string) => (v.match(/[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi) || []).map((x) => x.toLowerCase());
 const parseName = (v: string) => (v.match(/^\s*"?([^"<]+?)"?\s*</) || [])[1] || "";
 
@@ -118,7 +123,7 @@ async function syncGmail(g: any, log: any[]) {
 
   for (const id of ids) {
     if (seen.has(id)) continue;
-    const m = await g(`messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject`);
+    const m = await g(`messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Auto-Submitted&metadataHeaders=Precedence&metadataHeaders=List-Id`);
     const from = header(m, "From"), fromAddr = parseAddrs(from)[0] || "";
     const sent = fromAddr === TEAM;
     const others = sent ? [...parseAddrs(header(m, "To")), ...parseAddrs(header(m, "Cc"))].filter((a) => a !== TEAM) : [fromAddr];
@@ -155,7 +160,7 @@ async function syncGmail(g: any, log: any[]) {
         const { data: act } = await admin.from("enrollments").update({ status: "replied" }).eq("person_id", person.id).eq("status", "active").select("id");
         if (act?.length) { log.push({ person: fromAddr, result: "replied (new thread)" }); await promoteOnReply(person.id, log); }
       }
-    } else if (!sent && fromAddr && !AUTOMATED.test(from) && (m.labelIds || []).includes("CATEGORY_PERSONAL")) {
+    } else if (!sent && fromAddr && !AUTOMATED.test(from) && !machineMail(m) && (m.labelIds || []).includes("CATEGORY_PERSONAL")) {
       await admin.from("inbox_items").insert({ gmail_message_id: m.id, gmail_thread_id: m.threadId, from_name: parseName(from), from_email: fromAddr, subject: header(m, "Subject"), snippet: m.snippet, received_at: at });
       queued++;
     }
