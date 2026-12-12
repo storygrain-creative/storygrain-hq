@@ -98,6 +98,9 @@ Deno.serve(async (req) => {
       try { const r = await autopayFrom(typeof subId === "string" ? subId : subId.id, o.id); if (r.on && !r.already) auto = ` Autopay is now on (${r.label}), so future months charge automatically.`; }
       catch (e) { console.error("autopay", e); }
     }
+    // first payment from a Signed client makes them an Active Client
+    const { data: deal } = await admin.from("deals").select("id,stage").eq("company_id", plan.company_id).order("updated_at", { ascending: false }).limit(1).maybeSingle();
+    if (deal?.stage === "Signed") await admin.from("deals").update({ stage: "Active Client" }).eq("id", deal.id);
     await admin.from("notes").insert({ company_id: plan.company_id, title: `Paid ${money(o.amount_paid)}`, body: `Invoice ${o.number || ""} for ${monthOf(o.lines?.data?.[0]?.period?.start || o.created)} was paid.${auto}`, created_by: "Stripe" });
   }
   if (ev.type === "invoice.payment_failed") {

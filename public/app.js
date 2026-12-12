@@ -765,6 +765,7 @@ async function companyPage(id) {
     $('#f-stage', v).onchange = async (e) => {
       if (e.target.value === 'Lost') { const patch = await askLost(co.name); if (!patch) { e.target.value = deal.stage; return; } await saveDeal(patch); }
       else await saveDeal({ stage: e.target.value });
+      if (['Signed', 'Active Client'].includes(e.target.value) && !portal.plan) { toast('Now set up their plan and client portal'); await reload(); $('#pt-setup')?.click(); return; }
       reload(); };
     $('#f-package', v).onchange = (e) => saveDeal({ package: e.target.value || null });
     $('#f-owner', v).onchange = (e) => saveDeal({ brought_in_by: e.target.value || null });
