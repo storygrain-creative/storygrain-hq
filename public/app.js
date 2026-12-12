@@ -362,7 +362,7 @@ function taskRow(t) {
     <input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark done" style="margin-top:4px;accent-color:var(--forest);width:18px;height:18px;flex:none;cursor:pointer">
     <span data-open-task="${t.id}" style="flex:1;cursor:pointer;${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(t.title)}
       <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span>
-    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Open</button>` : '') : ''}</div>`;
+    ${t.created_by === 'Client portal' && !t.done ? (/^Add-on request/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Review</button>` : /^Client /.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Open</button>` : '') : ''}</div>`;
 }
 function bindTaskChecks(el) {
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
@@ -400,16 +400,87 @@ async function openRevision(r, onDone) {
 }
 function replyRequest(r, onDone, noDeliverable) {
   if (r.kind === 'Revision' && r.deliverable_id && !noDeliverable && r.status === 'Open') return openRevision(r, onDone);
-  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(KIND_LABEL[r.kind] || r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
+  if (r.kind === 'Add-on') return addonRequest(r, onDone);
+  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(KIND_LABEL[r.kind] || r.kind)} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
     <form id="rqf"><label>Your reply (they see it under their request in the portal)</label><textarea id="rq-r" style="min-height:110px" required>${esc(r.reply || '')}</textarea>
-    <div class="act">${r.kind === 'Add-on' ? '<button type="button" class="btn ghost" id="rq-bill" style="margin-right:auto">Bill this add-on</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status !== 'Open' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
-    if ($('#rq-bill', s)) $('#rq-bill', s).onclick = () => { billAddon({ id: r.company_id }, { description: r.addon || r.subject, amount: ({ 'Extra short-form video edit': 150, 'Long-form video edit (2 to 5 min)': 750, 'Extra on-location shoot time': 200 })[r.addon] || '' }); };
     if ($('#rq-open', s)) $('#rq-open', s).onclick = async () => { await q(sb.from('client_requests').update({ status: 'Open', done_at: null }).eq('id', r.id)); if (r.task_id) await q(sb.from('tasks').update({ done: false }).eq('id', r.task_id)); s.remove(); onDone?.(); };
     $('#rqf', s).onsubmit = async (e) => { e.preventDefault();
       await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim(), status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
       if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
       s.remove(); toast('Reply sent to their portal'); onDone?.(); };
+  });
+}
+
+// Add-on requests: one window to accept (add to the board and/or bill, then reply), decline, or cancel later.
+const ADDON_PRICE = { 'Extra short-form video edit': 150, 'Long-form video edit (2 to 5 min)': 750, 'Extra on-location shoot time': 200 };
+const ADDON_KIND = (n) => /long-form/i.test(n) ? 'Long video' : /short-form|video edit|reel/i.test(n) ? 'Short video' : /photo/i.test(n) ? 'Photo set' : /website/i.test(n) ? 'Website' : /print|logo|brand|design/i.test(n) ? 'Graphic' : 'Other';
+async function addonRequest(r, onDone) {
+  const [plan] = await q(sb.from('client_plans').select('stripe_customer_id').eq('company_id', r.company_id));
+  const canBill = !!plan?.stripe_customer_id;
+  const name = r.addon || r.subject;
+  const head = `<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">Add-on request${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}`;
+  if (r.status !== 'Open') {
+    const what = [r.deliverable_id ? 'added to the board' : null, r.billed_amount ? `billed $${Number(r.billed_amount).toLocaleString()}` : null].filter(Boolean).join(' and ');
+    return modal(`${head}<p style="margin:10px 0 0"><span class="pill ${r.status === 'Done' ? '' : 'dark'}">${r.status === 'Done' ? 'Accepted' : esc(r.status)}</span> ${what ? '<span class="muted" style="font-size:13px">' + what + '</span>' : ''}</p>
+      ${r.reply ? `<div class="muted" style="font-size:13.5px;margin-top:8px">Our reply: ${esc(r.reply)}</div>` : ''}
+      <div class="act">${r.status === 'Done' ? '<button type="button" class="btn danger sm" id="ad-cancel" style="margin-right:auto">Cancel this add-on</button>' : ''}<button type="button" class="btn ghost" id="cx">Close</button></div>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      if ($('#ad-cancel', s)) $('#ad-cancel', s).onclick = () => { s.remove(); cancelAddon(r, onDone); };
+    });
+  }
+  modal(`${head}
+    <form id="adf">
+      <label class="chk" style="margin-top:14px!important"><input type="checkbox" id="ad-board" checked> Add to their delivery board (Planned)</label>
+      <div id="ad-bd" style="display:grid;grid-template-columns:2fr 1fr 1fr;gap:8px;margin-top:6px"><input class="input" id="ad-t" value="${esc(name)}">${selectHtml('ad-k', KINDS, ADDON_KIND(name), false)}<input class="input" type="date" id="ad-due" title="Due to client"></div>
+      ${canBill ? `<label class="chk" style="margin-top:14px!important"><input type="checkbox" id="ad-bill" checked> Bill them</label>
+      <div id="ad-bl" style="display:grid;grid-template-columns:1fr 2fr;gap:8px;margin-top:6px"><input class="input" id="ad-amt" type="number" step="0.01" min="1" value="${ADDON_PRICE[r.addon] || ''}" placeholder="Amount ($)">${selectHtml('ad-w', ['On their next monthly invoice', 'Send an invoice now'], 'On their next monthly invoice', false)}</div>`
+      : `<p class="muted" style="font-size:13px;margin:12px 0 0">Billing isn't set up for this client yet, so there's nothing to bill.</p>`}
+      <label>Reply (they see it under their request)</label><textarea id="ad-r" style="min-height:80px" placeholder="You got it. We'll have it to you by the 20th."></textarea>
+      <div class="act"><button type="button" class="btn ghost" id="ad-dec" style="margin-right:auto">Decline</button><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="ad-go">Accept and reply</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#ad-board', s).onchange = (e) => $('#ad-bd', s).classList.toggle('hide', !e.target.checked);
+    if ($('#ad-bill', s)) $('#ad-bill', s).onchange = (e) => $('#ad-bl', s).classList.toggle('hide', !e.target.checked);
+    $('#ad-dec', s).onclick = async () => {
+      const reply = $('#ad-r', s).value.trim(); if (!reply) return toast("Add a short reply so they know why");
+      await q(sb.from('client_requests').update({ status: 'Declined', reply, done_at: new Date().toISOString() }).eq('id', r.id));
+      if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+      s.remove(); toast('Declined. They see your reply in their portal.'); onDone?.(); };
+    $('#adf', s).onsubmit = async (e) => { e.preventDefault(); const btn = $('#ad-go', s); btn.disabled = true;
+      const patch = { status: 'Done', reply: $('#ad-r', s).value.trim() || 'Approved.', done_at: new Date().toISOString() };
+      try {
+        if ($('#ad-bill', s)?.checked) {
+          const amount = Number($('#ad-amt', s).value); if (!(amount > 0)) { btn.disabled = false; return toast('Add an amount to bill'); }
+          const j = await portalApi({ action: 'billing_manage', as: r.company_id, op: 'addon', description: $('#ad-t', s).value.trim() || name, amount, when: $('#ad-w', s).value.startsWith('Send') ? 'now' : 'next' });
+          Object.assign(patch, { stripe_item_id: j.item_id || null, stripe_invoice_id: j.invoice_id || null, billed_amount: amount });
+        }
+        if ($('#ad-board', s).checked) {
+          const [d] = await q(sb.from('deliverables').insert({ company_id: r.company_id, title: $('#ad-t', s).value.trim() || name, kind: $('#ad-k', s).value, stage: 'Planned', due: $('#ad-due', s).value || null, notes: `Add-on requested by the client${r.body ? ': ' + r.body : '.'}`, client_visible: true, created_by: me() }).select('id'));
+          patch.deliverable_id = d?.id || null;
+        }
+        await q(sb.from('client_requests').update(patch).eq('id', r.id));
+        if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+        s.remove(); toast(['Accepted', patch.deliverable_id ? 'on the board' : null, patch.billed_amount ? 'billed' : null].filter(Boolean).join(', ')); onDone?.();
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    };
+  });
+}
+// Cancel an accepted add-on: take back the charge if it isn't paid, take it off the board if work hasn't started.
+async function cancelAddon(r, onDone) {
+  const [d] = r.deliverable_id ? await q(sb.from('deliverables').select('id,stage,title').eq('id', r.deliverable_id)) : [];
+  modal(`<h2>Cancel this add-on?</h2><p class="muted" style="font-size:13.5px">${[r.billed_amount ? `The $${Number(r.billed_amount).toLocaleString()} charge comes off their bill (or its invoice is voided) unless it's already paid.` : null, d ? (d.stage === 'Planned' ? `"${esc(d.title)}" comes off their board.` : `"${esc(d.title)}" is already ${esc(d.stage)}, so it stays on the board. Delete it there if you need to.`) : null].filter(Boolean).join(' ')}</p>
+    <form id="caf"><label>Note to the client</label><textarea id="ca-n" style="min-height:80px" required placeholder="We don't have room for this one in December. Can we look at January?"></textarea>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Keep it</button><button class="btn danger">Cancel add-on</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#caf', s).onsubmit = async (e) => { e.preventDefault(); const btn = $('button.danger', s); btn.disabled = true;
+      try {
+        if (r.stripe_invoice_id || r.stripe_item_id) await portalApi({ action: 'billing_manage', as: r.company_id, op: 'addon_undo', invoice_id: r.stripe_invoice_id || undefined, item_id: r.stripe_invoice_id ? undefined : r.stripe_item_id });
+        if (d && d.stage === 'Planned') await q(sb.from('deliverables').delete().eq('id', d.id));
+        await q(sb.from('client_requests').update({ status: 'Canceled', reply: $('#ca-n', s).value.trim(), done_at: new Date().toISOString() }).eq('id', r.id));
+        s.remove(); toast('Add-on canceled'); onDone?.();
+      } catch (err) { toast(err.message); btn.disabled = false; }
+    };
   });
 }
 
@@ -646,10 +717,10 @@ async function companyPage(id) {
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
-        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>
+        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : 'Reply') : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>

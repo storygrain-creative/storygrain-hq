@@ -271,14 +271,36 @@ async function billingManage(who: any, b: any) {
   if (b.op === "addon") {
     const amount = Math.round(Number(b.amount) * 100), desc = clean(b.description, 200);
     if (!(amount > 0) || !desc) throw new Oops("Add a description and an amount.");
-    await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
+    const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
     if (b.when === "now") {
-      const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["card", "us_bank_account"] } });
+      const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
       await stripe("POST", `invoices/${inv.id}/finalize`, {});
       await stripe("POST", `invoices/${inv.id}/send`, {}).catch(() => null);
-      return { ok: true, message: "Invoice sent. It's in their portal with a Pay button." };
+      return { ok: true, item_id: item.id, invoice_id: inv.id, message: "Invoice sent. It's in their portal with a Pay button." };
     }
-    return { ok: true, message: "Added. It'll be on their next monthly invoice." };
+    return { ok: true, item_id: item.id, message: "Added. It'll be on their next monthly invoice." };
+  }
+  if (b.op === "addon_undo") {
+    // Take back an add-on charge: delete it if it hasn't been invoiced yet, or void its unpaid invoice.
+    if (b.invoice_id) {
+      const inv = await stripe("GET", `invoices/${clean(b.invoice_id, 100)}`);
+      if (inv.customer !== plan.stripe_customer_id) throw new Oops("That invoice isn't theirs.", 403);
+      if (inv.status === "paid") throw new Oops("That invoice is already paid. Refund it in Stripe if needed.");
+      if (inv.status === "open") await stripe("POST", `invoices/${inv.id}/void`, {});
+      return { ok: true, message: "Invoice voided." };
+    }
+    if (b.item_id) {
+      const it = await stripe("GET", `invoiceitems/${clean(b.item_id, 100)}`).catch(() => null);
+      if (!it || it.customer !== plan.stripe_customer_id) return { ok: true, message: "Nothing to remove." };
+      if (it.invoice) {
+        const inv = await stripe("GET", `invoices/${typeof it.invoice === "string" ? it.invoice : it.invoice.id}`);
+        if (inv.status === "paid") throw new Oops("That charge is already paid. Refund it in Stripe if needed.");
+        throw new Oops("That charge is already on a sent invoice. Adjust it in Stripe.");
+      }
+      await stripe("DELETE", `invoiceitems/${it.id}`);
+      return { ok: true, message: "Charge removed from their next invoice." };
+    }
+    return { ok: true };
   }
   if (!plan.stripe_subscription_id) throw new Oops("There's no subscription for this client yet.");
   const sub = await stripe("GET", `subscriptions/${plan.stripe_subscription_id}`);
@@ -467,6 +489,15 @@ async function request(who: any, b: any) {
   return { ok: true, message: "Sent. We'll get back to you within one business day." };
 }
 
+async function cancelRequest(who: any, b: any) {
+  const { data: r } = await admin.from("client_requests").select("id,company_id,status,task_id,subject").eq("id", b.id).maybeSingle();
+  if (!r || r.company_id !== who.companyId) throw new Oops("That request wasn't found.", 404);
+  if (r.status !== "Open") throw new Oops("We've already answered this one. Send a new request if something changed.");
+  await admin.from("client_requests").update({ status: "Canceled", done_at: new Date().toISOString() }).eq("id", r.id);
+  if (r.task_id) await admin.from("tasks").update({ done: true }).eq("id", r.task_id);
+  return { ok: true, message: "Request canceled." };
+}
+
 async function uploadStart(who: any, b: any) {
   const size = Number(b.size) || 0;
   if (size <= 0) throw new Oops("That file looks empty.");
@@ -555,6 +586,7 @@ Deno.serve(async (req) => {
     if (who.team) throw new Oops("You're viewing this client's portal as the team, so this is view only.", 403);
     if (b.action === "review") return json(await review(who, b));
     if (b.action === "request") return json(await request(who, b));
+    if (b.action === "cancel_request") return json(await cancelRequest(who, b));
     if (b.action === "upload_start") return json(await uploadStart(who, b));
     if (b.action === "upload_done") return json(await uploadDone(who, b));
     if (b.action === "billing_portal") return json(await billingPortal(who, b));

@@ -236,9 +236,11 @@ function requests() {
       <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
       ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-      <span class="pill ${r.status === 'Done' ? 'sage' : 'warn'}">${r.status === 'Done' ? 'Done' : 'Open'}</span></div>`).join('')}</div>`
+      ${r.status === 'Open' ? `<div style="margin-top:8px"><button class="lk" data-cancel="${r.id}" style="background:none;border:0;padding:0;cursor:pointer;font-size:13.5px;color:var(--muted);text-decoration:underline">Cancel this request</button></div>` : ''}</div>
+      <span class="pill ${r.status === 'Open' ? 'warn' : r.status === 'Done' ? 'sage' : ''}">${r.status === 'Open' ? 'Waiting on us' : r.status === 'Done' ? (r.kind === 'Add-on' ? 'Approved' : 'Answered') : esc(r.status)}</span></div>`).join('')}</div>`
     : `<p class="empty">No requests yet. Ask us anything, anytime.</p>`}</div>
   <p class="hint" style="margin-top:14px">Prefer email? <a href="mailto:${data.contact.email}">${data.contact.email}</a> works too.</p>`;
+  $$('[data-cancel]', v).forEach((b) => b.onclick = async () => { if (viewOnly()) return; if (!confirm('Cancel this request?')) return; try { const r = await api('cancel_request', { id: b.dataset.cancel }); toast(r.message); await load(false); requests(); } catch (e) { toast(e.message); } });
   $('#nq').onclick = () => requestSheet('Question');
   $('#na').onclick = () => requestSheet('Add-on');
 }
