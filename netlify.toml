@@ -1,2 +1,4 @@
 [build]
   publish = "public"
+  # Only rebuild when the app itself changes. Pushes that only touch supabase/ or docs skip the Netlify deploy.
+  ignore = "git diff --quiet $CACHED_COMMIT_REF $COMMIT_REF -- public/"

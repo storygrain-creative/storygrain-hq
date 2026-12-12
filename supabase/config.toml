@@ -1,0 +1,34 @@
+project_id = "trbophwlffilglnqtgua"
+
+# Every function checks its own auth (cron token, connector token or team login),
+# so JWT verification stays off. Pushing to main deploys these through the Supabase GitHub integration.
+
+[functions.backup]
+verify_jwt = false
+
+[functions.booking]
+verify_jwt = false
+
+[functions.calendar-feed]
+verify_jwt = false
+
+[functions.digest]
+verify_jwt = false
+
+[functions.enrich]
+verify_jwt = false
+
+[functions.gmail-connect]
+verify_jwt = false
+
+[functions.intake]
+verify_jwt = false
+
+[functions.mcp]
+verify_jwt = false
+
+[functions.miles]
+verify_jwt = false
+
+[functions.outreach-run]
+verify_jwt = false

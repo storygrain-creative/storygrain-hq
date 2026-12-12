@@ -1,4 +1,3 @@
--- Talking points: how to explain each package bullet and the ad spend rules. Edited in HQ.
 create table if not exists public.talking_points (
   id uuid primary key default gen_random_uuid(),
   section text not null,
@@ -28,7 +27,7 @@ insert into public.talking_points (section, title, position, body) values
 - One revision round each.
 - Extra edits are $150 each for package partners.$t$),
 ('Starter: $2,000/mo (you post)', '15 edited photos', 130, $t$**Say it:** "Fifteen professionally edited photos you can use for posts, your website or ads."$t$),
-('Starter: $2,000/mo (you post)', 'Scripts and shot list', 140, $t$**Say it:** "We plan every shoot with you. If a video needs a script, we write it. If it's your story or a day in the life, we keep it natural and come with a shot list so nothing gets missed. We bring the ideas too, whether that's a trend worth jumping on or something original."$t$),
+('Starter: $2,000/mo (you post)', 'Scripts and shot list', 140, $t$**Say it:** "Nothing is improvised. Every video is scripted and every shot is planned before we show up, so the shoot is fast and your time isn't wasted."$t$),
 ('Starter: $2,000/mo (you post)', 'Captions for every post', 150, $t$**Say it:** "We write the caption for every piece, in your voice."$t$),
 ('Starter: $2,000/mo (you post)', 'Suggested post dates', 160, $t$**Say it:** "We give you a simple schedule of what to post when, so the month is spread out instead of dumped all at once."$t$),
 ('Starter: $2,000/mo (you post)', 'Delivered ready to post', 170, $t$**Say it:** "Everything lands in a shared folder by the 1st. You open it and post."$t$),
@@ -43,7 +42,7 @@ insert into public.talking_points (section, title, position, body) values
 
 ('Full: $6,000/mo (we run it)', '6 to 8-hour monthly shoot', 310, $t$**Say it:** "Basically a full production day every month."
 
-- Covers the Omaha metro. Shoots outside the Omaha metro are quoted separately.$t$),
+- Covers the Omaha metro. Shoots in other cities are quoted separately.$t$),
 ('Full: $6,000/mo (we run it)', 'Videos scoped to your monthly plan', 320, $t$**Say it:** "We don't promise a fixed number, because one month might be a lot of quick clips and another might be fewer, bigger pieces like a customer story. We plan it with you each month based on what the campaign needs."$t$),
 ('Full: $6,000/mo (we run it)', 'Full photo library', 330, $t$**Say it:** "Every usable photo from the shoot, edited. Not just a handful."$t$),
 ('Full: $6,000/mo (we run it)', 'Quarterly campaign planning', 340, $t$**Say it:** "Every three months we sit down with you and pick one or two big pushes for the next quarter. Each one gets a clear goal, the content we'll make for it and the ads behind it. Then every month's shoot and posts are built around that plan."
@@ -63,26 +62,26 @@ insert into public.talking_points (section, title, position, body) values
 - Not included: writing big pieces from scratch (press releases, brochures, website copy). Those are quoted.$t$),
 
 ('Every partnership', 'Delivery by the 1st and fixed deliverables', 410, $t$**Say it:** "You always know what you're getting and when. Everything for the month is delivered by the 1st."$t$),
-('Every partnership', 'One revision round per piece', 420, $t$**Say it:** "Each piece gets a round of changes. We agree on the plan before we shoot, so we rarely need more."$t$),
+('Every partnership', 'One revision round per piece', 420, $t$**Say it:** "Each piece gets a round of changes. Scripts are approved before we shoot, so we rarely need more."$t$),
 ('Every partnership', 'You own every file', 430, $t$**Say it:** "Everything we make is yours to keep and use anywhere, even if we stop working together."$t$),
 ('Every partnership', 'Three-month initial commitment', 440, $t$**Say it:** "Consistent content takes a couple of months to build momentum, so we start with three months to give it a real shot."$t$),
 
-('Ad spend', 'What ad management includes', 510, $t$- Facebook and Instagram (Meta) only.
+('Ad spend (draft: agree with Austin before quoting)', 'What ad management includes', 510, $t$- Facebook and Instagram (Meta) only.
 - Setting up the campaigns, using our shoot footage as the ads, targeting, a weekly check and adjustments, and the monthly report.
 - Up to 3 campaigns running at once.$t$),
-('Ad spend', 'Who pays for the ads', 520, $t$**Say it:** "Your ad budget is separate from the package and goes straight to Meta on your card, in your own ad account. We never hold your money, and you own the account and all its history."$t$),
-('Ad spend', 'When a percentage kicks in', 530, $t$**Say it:** "Managing up to $3,000 a month in ad spend is included. Past that, we add 15% of the spend above $3,000, because bigger budgets take more work to manage well."
+('Ad spend (draft: agree with Austin before quoting)', 'Who pays for the ads', 520, $t$**Say it:** "Your ad budget is separate from the package and goes straight to Meta on your card, in your own ad account. We never hold your money, and you own the account and all its history."$t$),
+('Ad spend (draft: agree with Austin before quoting)', 'When a percentage kicks in', 530, $t$**Say it:** "Managing up to $3,000 a month in ad spend is included. Past that, we add 15% of the spend above $3,000, because bigger budgets take more work to manage well."
 
 - $5,000 a month in spend: $300 extra.
 - $10,000 a month in spend: $1,050 extra.
 - Agencies commonly charge somewhere around 10 to 20% of spend, so 15% is middle of the road.$t$),
-('Ad spend', 'Recommended ad spend: $1,000/mo', 540, $t$**Say it:** "We recommend about $1,000 a month in ad spend. Smaller budgets work for boosting posts so more people see them, but ads that bring in calls and quote requests need about $1,000 to work."$t$),
-('Ad spend', 'Google, LinkedIn and TikTok ads', 550, $t$**Say it:** "Our package covers Facebook and Instagram. Google, LinkedIn or TikTok ads are quoted separately."$t$),
+('Ad spend (draft: agree with Austin before quoting)', 'Recommended minimum spend', 540, $t$**Say it:** "We recommend at least about $1,000 a month in ad spend. Below that, ads can't do enough to judge whether they're working."$t$),
+('Ad spend (draft: agree with Austin before quoting)', 'Google, LinkedIn and TikTok ads', 550, $t$**Say it:** "Our package covers Facebook and Instagram. Google, LinkedIn or TikTok ads are quoted separately."$t$),
 
 ('Not included and add-ons', 'Not included in packages', 610, $t$- Paid ad spend
 - Community management (replying to comments and messages)
 - SEO and website work
-- Shoots outside the Omaha metro (not on the printed packages, so mention it up front)$t$),
+- Shoots outside the Omaha metro (our policy, not on the printed packages)$t$),
 ('Not included and add-ons', 'Add-ons for package partners', 620, $t$**Say it:** "Once you're a partner, extras come at a discount."
 
 - Additional short-form video edit: $150

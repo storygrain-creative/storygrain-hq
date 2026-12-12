@@ -24,7 +24,8 @@ Server keys (service role, Google client) are Supabase function settings. Tokens
 
 ## Deploying
 
-- App: push to `main`; Netlify deploys `public/`.
-- Functions: deploy the changed function to Supabase (dashboard, CLI, or Claude via the Supabase connector) with JWT verification off, as before.
+- App: push to `main`; Netlify deploys `public/`. Pushes that don't touch `public/` skip the Netlify build.
+- Database and functions: push to `main`; the Supabase GitHub integration applies new files in `supabase/migrations/` and deploys the functions listed in `supabase/config.toml` (all with JWT verification off).
+- Never change the live database or functions by hand without putting the same change in this repo. `supabase/migrations/` mirrors the live migration history exactly (from Dec 9 on; the original tables predate it).
 
-Recovered into Git on Dec 9, 2026 from the live Netlify deploy and the deployed Supabase functions.
+Recovered into Git on Dec 9, 2026 from the live Netlify deploy and the deployed Supabase functions. Functions and migrations re-checked against live and connected to Supabase on Dec 11, 2026.

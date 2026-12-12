@@ -22,9 +22,13 @@ async function accessToken() {
 const gmail = (token: string) => async (path: string, init: RequestInit = {}) => {
   const r = await fetch(`https://gmail.googleapis.com/gmail/v1/users/me/${path}`, { ...init, headers: { authorization: `Bearer ${token}`, "content-type": "application/json", ...(init.headers || {}) } });
   const j = await r.json();
+  if (r.status === 429 || (r.status === 403 && /rateLimitExceeded|userRateLimitExceeded|Quota exceeded/i.test(JSON.stringify(j)))) throw new RateLimited();
   if (!r.ok) throw new Error(`Gmail ${path}: ${JSON.stringify(j.error || j)}`);
   return j;
 };
+class RateLimited extends Error { constructor() { super("Gmail asked us to slow down"); } }
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const MAX_SENDS_PER_RUN = 8;
 
 /* ---------- time rules ---------- */
 function chicago(d: Date) {
@@ -90,7 +94,7 @@ const parseName = (v: string) => (v.match(/^\s*"?([^"<]+?)"?\s*</) || [])[1] || 
 
 async function syncGmail(g: any, log: any[]) {
   const last = await secret("gmail_synced_at");
-  const since = last ? Math.floor(new Date(last).getTime() / 1000) - 3600 : Math.floor(Date.now() / 1000) - 30 * 86400;
+  const since = last ? Math.floor(new Date(last).getTime() / 1000) - 600 : Math.floor(Date.now() / 1000) - 30 * 86400;
   const startedAt = new Date().toISOString();
   const ids: string[] = []; let page: string | undefined;
   do {
@@ -99,6 +103,8 @@ async function syncGmail(g: any, log: any[]) {
   } while (page && ids.length < 600);
   if (!ids.length) { await admin.from("app_secrets").upsert({ key: "gmail_synced_at", value: startedAt }); return; }
 
+  const { data: live } = await admin.from("enrollments").select("id,person_id,gmail_thread_id").eq("status", "active").not("gmail_thread_id", "is", null);
+  const byThread = new Map((live || []).map((e: any) => [e.gmail_thread_id, e]));
   const [{ data: known }, { data: inbox }, { data: ppl }, { data: comps }] = await Promise.all([
     admin.from("emails").select("gmail_message_id").in("gmail_message_id", ids),
     admin.from("inbox_items").select("gmail_message_id").in("gmail_message_id", ids),
@@ -117,6 +123,22 @@ async function syncGmail(g: any, log: any[]) {
     const sent = fromAddr === TEAM;
     const others = sent ? [...parseAddrs(header(m, "To")), ...parseAddrs(header(m, "Cc"))].filter((a) => a !== TEAM) : [fromAddr];
     const at = new Date(Number(m.internalDate)).toISOString();
+    // a reply or bounce in a thread HQ started: stop that sequence
+    const enr: any = !sent && byThread.get(m.threadId);
+    if (enr) {
+      const bounce = /mailer-daemon|postmaster/i.test(from);
+      await admin.from("enrollments").update({ status: bounce ? "exited" : "replied", last_error: bounce ? "Bounced" : null }).eq("id", enr.id).eq("status", "active");
+      byThread.delete(m.threadId);
+      log.push({ thread: m.threadId, result: bounce ? "bounced" : "replied" });
+      if (bounce) continue;
+      await promoteOnReply(enr.person_id, log);
+      if (!byEmail.get(fromAddr)) {
+        await admin.from("emails").insert({ person_id: enr.person_id, company_id: null, enrollment_id: enr.id, direction: "received", subject: header(m, "Subject"), snippet: m.snippet, gmail_thread_id: m.threadId, gmail_message_id: m.id, sent_at: at, from_email: fromAddr, to_emails: [TEAM], source: "gmail" });
+        const { data: pp } = await admin.from("people").select("company_id").eq("id", enr.person_id).maybeSingle();
+        if (pp?.company_id) await admin.from("emails").update({ company_id: pp.company_id }).eq("gmail_message_id", m.id);
+        continue;
+      }
+    }
     const person: any = others.map((a) => byEmail.get(a)).find(Boolean);
     const domain = (others[0] || "").split("@")[1] || "";
     const companyId = person?.company_id || (!FREEMAIL.test("@" + domain + ".") ? byDomain.get(domain) : undefined);
@@ -260,42 +282,44 @@ async function run() {
   const now = new Date();
   const log: any[] = [];
   try { await syncGmail(g, log); await setStatus("gmail", true, "Connected"); }
-  catch (err) { log.push({ gmail_sync_error: String(err) }); await setStatus("gmail", false, "Gmail sync failed: " + String(err)); }
+  catch (err) { log.push({ gmail_sync_error: String(err) }); if (!(err instanceof RateLimited)) await setStatus("gmail", false, "Gmail sync failed: " + String(err)); }
   try { await syncCalendar(token, log); await setStatus("calendar", true, "Connected"); }
   catch (err) { log.push({ calendar_error: String(err) }); await setStatus("calendar", false, "Calendar sync failed: " + String(err)); }
   try { await sendReminders(g, log); } catch (err) { log.push({ reminders_error: String(err) }); }
 
   const { data: enrs } = await admin.from("enrollments")
     .select("*, people(id,name,email,personal_opener,company_id,companies(name)), sequences(*, sequence_steps(*))")
-    .in("status", ["active", "finished"]);
+    .eq("status", "active").order("enrolled_at");
 
+  let sends = 0;
   for (const e of enrs || []) {
     const seq = e.sequences; const person = e.people;
+    if (!seq?.sending_enabled || !person?.email) continue;
     try {
-      // 1. reply check on any thread HQ started
-      if (e.gmail_thread_id) {
-        const th = await g(`threads/${e.gmail_thread_id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`);
-        const { data: known } = await admin.from("emails").select("gmail_message_id").eq("gmail_thread_id", e.gmail_thread_id);
-        const seen = new Set((known || []).map((k: any) => k.gmail_message_id));
-        let replied = false, bounced = false, teamSent = 0, lastTeamAt = 0;
-        for (const m of th.messages || []) {
-          const from = header(m, "From").toLowerCase();
-          if (from.includes(TEAM)) { teamSent++; lastTeamAt = Math.max(lastTeamAt, Number(m.internalDate)); continue; }
-          if (/mailer-daemon|postmaster/.test(from)) bounced = true; else replied = true;
-          if (!seen.has(m.id)) await admin.from("emails").insert({ person_id: person.id, company_id: person.company_id, enrollment_id: e.id, direction: "received", subject: header(m, "Subject"), snippet: m.snippet, gmail_thread_id: e.gmail_thread_id, gmail_message_id: m.id, sent_at: new Date(Number(m.internalDate)).toISOString() });
-        }
-        if (bounced || replied) {
-          if (e.status === "active") { await admin.from("enrollments").update({ status: bounced && !replied ? "exited" : "replied", last_error: bounced && !replied ? "Bounced" : null }).eq("id", e.id); log.push({ person: person.name, result: bounced && !replied ? "bounced" : "replied" }); if (replied) await promoteOnReply(person.id, log); }
-          continue;
-        }
-      }
-      if (e.status !== "active" || !seq.sending_enabled || !person.email) continue;
+      // 1. is the next step due? (no Gmail calls until it is)
+      const steps = [...seq.sequence_steps].sort((a: any, b: any) => a.position - b.position);
+      const step = steps[e.steps_sent];
+      if (!step) { await admin.from("enrollments").update({ status: "finished" }).eq("id", e.id); continue; }
+      const base = e.last_sent_at ? new Date(e.last_sent_at) : new Date(e.enrolled_at);
+      const due = e.steps_sent === 0 ? base : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days);
+      if (due > now) continue;
+      if (seq.respect_window && !inWindow(now)) continue;
+      if (e.steps_sent > 0 && !e.gmail_thread_id) { await admin.from("enrollments").update({ last_error: "Earlier steps were sent outside HQ, so there's no thread to follow up in." }).eq("id", e.id); continue; }
+      if (sends >= MAX_SENDS_PER_RUN) { log.push({ queued: person.name }); continue; } // the rest go out in 5 minutes
 
-      // Never double send: if hello@ already sent more in this thread than HQ knows about
-      // (Attio, or one of you by hand), catch up instead of sending.
+      // 2. never double send, and never follow up on a reply or bounce
       if (e.gmail_thread_id) {
         const th = await g(`threads/${e.gmail_thread_id}?format=metadata&metadataHeaders=From&metadataHeaders=Message-ID`);
-        const mine = (th.messages || []).filter((m: any) => header(m, "From").toLowerCase().includes(TEAM));
+        const msgs = th.messages || [];
+        const mine = msgs.filter((m: any) => header(m, "From").toLowerCase().includes(TEAM));
+        const theirs = msgs.filter((m: any) => !header(m, "From").toLowerCase().includes(TEAM));
+        if (theirs.length) {
+          const bounce = theirs.every((m: any) => /mailer-daemon|postmaster/i.test(header(m, "From")));
+          await admin.from("enrollments").update({ status: bounce ? "exited" : "replied", last_error: bounce ? "Bounced" : null }).eq("id", e.id);
+          if (!bounce) await promoteOnReply(person.id, log);
+          log.push({ person: person.name, result: bounce ? "bounced" : "replied" });
+          continue;
+        }
         if (!e.first_message_id && mine[0]) {
           e.first_message_id = header(mine[0], "Message-ID") || null;
           if (e.first_message_id) await admin.from("enrollments").update({ first_message_id: e.first_message_id }).eq("id", e.id);
@@ -309,27 +333,20 @@ async function run() {
         if (!e.first_message_id) { await admin.from("enrollments").update({ last_error: "Couldn't find the first email's ID, so a follow-up wouldn't thread. Not sent." }).eq("id", e.id); continue; }
       }
 
-      // 2. is the next step due?
-      const steps = [...seq.sequence_steps].sort((a: any, b: any) => a.position - b.position);
-      const step = steps[e.steps_sent];
-      if (!step) { await admin.from("enrollments").update({ status: "finished" }).eq("id", e.id); continue; }
-      const base = e.last_sent_at ? new Date(e.last_sent_at) : new Date(e.enrolled_at);
-      const due = e.steps_sent === 0 ? base : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days);
-      if (due > now) continue;
-      if (seq.respect_window && !inWindow(now)) continue;
-      if (e.steps_sent > 0 && !e.gmail_thread_id) { await admin.from("enrollments").update({ last_error: "Earlier steps were sent outside HQ, so there's no thread to follow up in." }).eq("id", e.id); continue; }
-
-      // 3. send it
+      // 3. send it, spaced out so Gmail stays happy
+      if (sends > 0) await sleep(2500);
       const subject = fill(step.subject, person, e), body = fill(step.body, person, e);
       const raw = b64url(mime({ fromName: seq.from_name || seq.sender, to: person.email, subject, text: toPlain(body), html: toHtml(body), inReplyTo: e.first_message_id }));
       const sent = await g("messages/send", { method: "POST", body: JSON.stringify({ raw, ...(e.gmail_thread_id ? { threadId: e.gmail_thread_id } : {}) }) });
+      sends++;
       let firstId = e.first_message_id;
-      if (!firstId) { const m = await g(`messages/${sent.id}?format=metadata&metadataHeaders=Message-ID`); firstId = header(m, "Message-ID"); }
+      if (!firstId) { try { const m = await g(`messages/${sent.id}?format=metadata&metadataHeaders=Message-ID`); firstId = header(m, "Message-ID"); } catch { /* filled in next time from the thread */ } }
       const last = e.steps_sent + 1 >= steps.length;
-      await admin.from("enrollments").update({ steps_sent: e.steps_sent + 1, last_sent_at: new Date().toISOString(), gmail_thread_id: sent.threadId, first_message_id: firstId, last_error: null, status: last ? "finished" : "active" }).eq("id", e.id);
+      await admin.from("enrollments").update({ steps_sent: e.steps_sent + 1, last_sent_at: new Date().toISOString(), gmail_thread_id: sent.threadId, first_message_id: firstId || null, last_error: null, status: last ? "finished" : "active" }).eq("id", e.id);
       await admin.from("emails").insert({ person_id: person.id, company_id: person.company_id, enrollment_id: e.id, direction: "sent", subject, snippet: body.slice(0, 180), gmail_thread_id: sent.threadId, gmail_message_id: sent.id, from_email: TEAM, to_emails: [person.email], source: "outreach" });
       log.push({ person: person.name, sent: `step ${step.position}` });
     } catch (err) {
+      if (err instanceof RateLimited) { log.push({ paused: "Gmail rate limit, picking up next run" }); break; }
       await admin.from("enrollments").update({ last_error: String(err).slice(0, 500) }).eq("id", e.id);
       log.push({ person: person?.name, error: String(err) });
     }
