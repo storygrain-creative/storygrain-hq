@@ -80,6 +80,39 @@ function loginEmail(name: string, link: string) {
   return { html, text };
 }
 
+function welcomeEmail(name: string, company: string, link: string, home: string) {
+  const first = (name || "").split(/\s+/)[0];
+  const site = home.replace(/^https:\/\//, "").replace(/\/$/, "");
+  const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1EDE6;padding:32px 16px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#2D3A33;padding:22px 28px"><img src="https://storygrain.co/email/storygrain-logo.png" width="163" height="36" alt="StoryGrain" style="display:block;border:0;width:163px;height:36px"></td></tr>
+<tr><td style="padding:28px">
+<p style="margin:0 0 14px;font-size:16px">${first ? `Hi ${esc(first)},` : "Hi,"}</p>
+<p style="margin:0 0 14px;font-size:16px;line-height:1.5">Your Storygrain client portal for ${esc(company)} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.</p>
+<p style="margin:0 0 22px"><a href="${link}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">That button works once and expires in an hour. Any time after that, go to <a href="${home}" style="color:#2D3A33">${site}</a> and enter this email. We'll send you a fresh sign-in link. No password needed.</p>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
+  return { html, text };
+}
+// The team sends a new login its welcome email from HQ.
+async function invite(who: any, b: any) {
+  if (!who.team) throw new Oops("Only the Storygrain team can send invites.", 403);
+  const redirect = clean(b.redirect, 300);
+  if (!REDIRECTS.some((r) => redirect === r || redirect.startsWith(r + "/"))) throw new Oops("Bad portal address.");
+  const { data: cu } = await admin.from("client_users").select("id,name,email,active,company_id,companies(name)").eq("id", clean(b.user_id, 60)).eq("company_id", who.companyId).maybeSingle();
+  if (!cu || !cu.active) throw new Oops("That login is off or gone.", 404);
+  const { error: ce } = await admin.auth.admin.createUser({ email: cu.email, email_confirm: true });
+  if (ce && !/already|registered|exists/i.test(ce.message)) throw new Error("Account: " + ce.message);
+  const { data: link, error } = await admin.auth.admin.generateLink({ type: "magiclink", email: cu.email, options: { redirectTo: redirect } });
+  if (error || !link?.properties?.action_link) throw new Error("Link: " + (error?.message || "no link"));
+  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0]);
+  await sendMail(cu.email, "Welcome to your Storygrain client portal", mail.html, mail.text);
+  await admin.from("client_users").update({ invited_at: new Date().toISOString() }).eq("id", cu.id);
+  return { ok: true, message: `Welcome email sent to ${cu.email}` };
+}
+
 /* ---------- Stripe (sandbox until the LLC is set up) ---------- */
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
 const PRICE: Record<string, string> = { Starter: "price_1Uim7ZRtzb4OsR01kbHTmsIO", Standard: "price_1Uim7aRtzb4OsR01jWESW95X", Full: "price_1Uim7bRtzb4OsR01YSbVtieA" };
@@ -686,6 +719,7 @@ Deno.serve(async (req) => {
     if (b.action === "media_file") return await mediaFile(who, b);
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
     if (b.action === "billing_manage") return json(await billingManage(who, b));
+    if (b.action === "invite") return json(await invite(who, b));
     if (b.action === "seen") {
       if (!who.team && ["content", "requests"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
       return json({ ok: true });

@@ -1710,27 +1710,32 @@ function bindPortal(v, pt, co, reload) {
   b('#pt-setup', planForm); b('#pt-plan', planForm); b('#pt-plan2', planForm);
   b('#pt-logins', () => {
     modal(`<h2>Portal logins</h2><p class="muted" style="font-size:13px">They sign in at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')} with their email. No passwords.</p>
-      ${pt.users.map(u => `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="overflow-wrap:anywhere">${esc(u.name ? u.name + ' · ' : '')}${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}</div><div class="muted" style="font-size:12px">${u.last_seen_at ? 'Seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'Never signed in'}</div></div><button class="btn sm ghost" data-pt-user="${u.id}">${u.active ? 'Turn off' : 'Turn on'}</button></div>`).join('') || '<p class="muted">No logins yet.</p>'}
+      ${pt.users.map(u => `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="overflow-wrap:anywhere">${esc(u.name ? u.name + ' · ' : '')}${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}</div><div class="muted" style="font-size:12px">${u.last_seen_at ? 'Seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'Never signed in'}</div></div>${u.active ? `<button class="btn sm ghost" data-pt-inv="${u.id}">${u.invited_at ? 'Resend welcome' : 'Send welcome'}</button>` : ''}<button class="btn sm ghost" data-pt-user="${u.id}">${u.active ? 'Turn off' : 'Turn on'}</button></div>`).join('') || '<p class="muted">No logins yet.</p>'}
       <div class="act"><button class="btn ghost" id="pt-adduser">+ Add login</button><button class="btn" id="cx">Done</button></div>`, (m) => {
       $('#cx', m).onclick = () => m.remove();
       $$('[data-pt-user]', m).forEach(el => el.onclick = async () => { const u = pt.users.find(x => x.id === el.dataset.ptUser); await q(sb.from('client_users').update({ active: !u.active }).eq('id', u.id)); m.remove(); toast(u.active ? 'Login turned off' : 'Login turned on'); reload(); });
+      $$('[data-pt-inv]', m).forEach(el => el.onclick = async () => { el.disabled = true; el.textContent = 'Sending…'; try { const r = await sendInvite(el.dataset.ptInv); toast(r.message); el.textContent = 'Sent'; } catch (err) { toast(err.message); el.disabled = false; el.textContent = 'Send welcome'; } });
       $('#pt-adduser', m).onclick = () => { m.remove(); addLogin(); };
     });
   });
+  const sendInvite = (userId) => portalApi({ action: 'invite', as: co.id, user_id: userId, redirect: PORTAL_URL });
   const addLogin = () => {
     const withEmail = co.people.filter(x => x.email && !pt.users.some(u => u.email === x.email.toLowerCase()));
     modal(`<h2>Add a portal login</h2><form id="puf">
       ${withEmail.length ? `<label>Person</label><select class="input" id="pu-p"><option value="">Someone else</option>${withEmail.map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.email)}</option>`).join('')}</select>` : ''}
       <div id="pu-other"><label>Name</label><input class="input" id="pu-n"><label>Email</label><input class="input" id="pu-e" type="email"></div>
-      <p class="muted" style="font-size:13px">Nothing is emailed now. They go to ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')}, enter this email and get a sign-in link.</p>
+      <label class="chk" style="margin-top:14px!important"><input type="checkbox" id="pu-inv" checked> Email them a welcome with a sign-in link</label>
+      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Sent from hello@. After the first hour, they sign in at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')} with this email.</p>
       <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Add login</button></div></form>`, (s) => {
       $('#cx', s).onclick = () => s.remove();
       const sel = $('#pu-p', s); const sync = () => $('#pu-other', s).classList.toggle('hide', !!sel?.value); if (sel) { sel.value = withEmail[0].id; sel.onchange = sync; sync(); }
       $('#puf', s).onsubmit = async (e) => { e.preventDefault();
         const pp = sel?.value ? withEmail.find(x => x.id === sel.value) : null;
         const email = (pp ? pp.email : $('#pu-e', s).value).trim().toLowerCase(); if (!email) return toast('Add an email');
-        await q(sb.from('client_users').insert({ company_id: co.id, person_id: pp?.id || null, email, name: pp ? pp.name : ($('#pu-n', s).value.trim() || null), created_by: who }));
-        s.remove(); toast('Login added'); reload(); };
+        const [nu] = await q(sb.from('client_users').insert({ company_id: co.id, person_id: pp?.id || null, email, name: pp ? pp.name : ($('#pu-n', s).value.trim() || null), created_by: who }).select('id'));
+        const send = $('#pu-inv', s).checked; s.remove();
+        if (send && nu) { try { const r = await sendInvite(nu.id); toast(r.message); } catch (err) { toast('Login added, but the email failed: ' + err.message); } } else toast('Login added');
+        reload(); };
     });
   };
   const shootForm = (x = {}) => {
