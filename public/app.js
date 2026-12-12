@@ -364,8 +364,13 @@ function taskRow(t) {
       <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span>
     ${t.created_by === 'Client portal' && !t.done ? (/^Add-on request/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Review</button>` : /^Client /.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Open</button>` : '') : ''}</div>`;
 }
+// "Show all" / "Show less" for any collapsed list.
+function toggleMore(btn, items, label) {
+  let open = false;
+  btn.onclick = () => { open = !open; items().forEach(x => x.classList.toggle('hide', !open)); btn.textContent = open ? 'Show less' : label; };
+}
 function bindTaskChecks(el) {
-  $$('.tkmore', el).forEach(b => b.onclick = () => { $$('.tkx.hide', b.parentElement).forEach(x => x.classList.remove('hide')); b.remove(); });
+  $$('.tkmore', el).forEach(b => { const extra = $$('.tkx', b.parentElement); toggleMore(b, () => extra, b.textContent); });
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
   $$('[data-open-task]', el).forEach(sp => sp.onclick = (e) => { if (e.target.closest('a,button')) return; taskModal(sp.dataset.openTask); });
   $$('[data-reply-task]', el).forEach(b => b.onclick = async (e) => { e.preventDefault(); e.stopPropagation();
@@ -719,10 +724,10 @@ async function companyPage(id) {
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
-        ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(4, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
+        ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" data-extra="${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 1 : 0}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(4, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -780,8 +785,8 @@ async function companyPage(id) {
   if ($('#mk', v)) $('#mk', v).onclick = () => dealForm({ company_id: id, name: co.name });
   bindMeetings(v, books, reload);
   $$('[data-copy]', v).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch { prompt('Copy this link', b.dataset.copy); } });
-  const more = $('#tlmore', v); if (more) more.onclick = () => { $$('.tli.hide', v).forEach(x => x.classList.remove('hide')); more.remove(); };
-  const rqm = $('#rqmore', v); if (rqm) rqm.onclick = () => { $$('.rqi.hide', v).forEach(x => x.classList.remove('hide')); rqm.remove(); };
+  const more = $('#tlmore', v); if (more) { const extra = $$('.tli.hide', v); toggleMore(more, () => extra, more.textContent); }
+  const rqm = $('#rqmore', v); if (rqm) toggleMore(rqm, () => $$('.rqi', v).filter((x, n) => x.dataset.extra === '1'), `Show all ${portal.reqs.length}`);
   bindGo(v); bindNotes(v, reload); bindTaskChecks(v); bindTaskAdd(v, reload);
   bindPortal(v, portal, { id, name: co.name, people: p, deal }, reload);
 }
