@@ -19,16 +19,17 @@ h1,h2,h3{margin:0;letter-spacing:-.015em}
 /* top bar */
 .bar{background:var(--forest);color:var(--cream);position:sticky;top:0;z-index:20}
 .bar-in{max-width:980px;margin:0 auto;display:flex;align-items:center;gap:14px;padding:14px 20px;padding-top:calc(14px + env(safe-area-inset-top,0px))}
-.logo{display:flex;align-items:center;gap:10px;text-decoration:none}
-.logo svg{width:14px;height:28px}
-.logo b{font-weight:800;font-size:18px;letter-spacing:.01em}
+.logo{display:flex;align-items:center;gap:12px;text-decoration:none;color:var(--cream)}
+.logo .m{width:15px;height:35px;color:var(--sage);flex:none}
+.logo .w{width:150px;height:16px;flex:none}
 .bar .co{margin-left:auto;text-align:right;font-size:13.5px;line-height:1.25;color:#d4dacf}
 .bar .co b{display:block;color:var(--cream);font-size:14.5px}
 .tabs{display:flex;gap:2px;max-width:980px;margin:0 auto;padding:0 12px}
-.tabs a{display:flex;align-items:center;gap:8px;padding:11px 12px 13px;text-decoration:none;color:#c9d0c3;font-weight:600;font-size:14.5px;border-bottom:3px solid transparent}
+.tabs a{display:flex;align-items:center;gap:8px;line-height:1;padding:12px 12px 14px;text-decoration:none;color:#c9d0c3;font-weight:600;font-size:14.5px;border-bottom:3px solid transparent}
 .tabs a.on{color:var(--cream);border-color:var(--sage)}
-.tabs a .ct{background:var(--sage);color:var(--forest);border-radius:999px;font-size:11.5px;padding:0 7px;line-height:18px}
-.tabs svg{width:18px;height:18px}
+.tabs a .ct{background:var(--sage);color:var(--forest);border-radius:999px;font-size:11.5px;padding:0 7px;line-height:18px;height:18px}
+.tabs svg{width:18px;height:18px;display:block;flex:none}
+.tabs a span{display:block}
 .viewing{background:#F3E3BF;color:#5A4210;text-align:center;font-size:13.5px;padding:7px 16px}
 .viewing b{font-weight:700}
 
@@ -159,6 +160,7 @@ textarea{min-height:110px;resize:vertical}
 .login{min-height:100vh;display:grid;place-items:center;padding:24px;background:var(--forest)}
 .login .box{background:var(--cream);border-radius:20px;padding:30px 26px;width:100%;max-width:400px}
 .login .logo{color:var(--forest);margin-bottom:22px}
+.login .logo .m{color:var(--forest)}
 .login h1{font-size:26px;font-weight:800;margin-bottom:6px}
 .login p{color:var(--muted);margin:0 0 6px}
 

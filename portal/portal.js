@@ -18,6 +18,7 @@ const app = $('#app');
 let session = null, data = null, tab = 'home', month = null;
 
 const MARK = `<svg viewBox="0 0 232.42 460" aria-hidden="true"><path fill="currentColor" transform="translate(-33.213,-14.812) scale(0.96216)" d="M68.576,261.172C61.111,268.260 65.241,339.837 116.769,374.726C162.169,405.465 186.120,404.395 229.743,462.306C256.833,407.864 221.798,348.760 164.206,317.936C137.459,303.622 113.824,290.711 68.576,261.172ZM80.337,149.884C63.739,236.819 144.836,274.809 159.068,283.302C195.333,304.945 203.330,307.549 237.235,349.430C257.868,304.022 236.383,242.703 178.347,208.503C151.943,192.944 132.535,183.903 80.337,149.884ZM146.998,46.574C127.227,69.474 131.690,119.294 143.882,139.612C167.914,179.664 190.372,173.255 236.967,231.032C248.031,217.300 245.006,178.319 233.134,153.162C212.217,108.838 172.708,106.866 146.998,46.574Z"/></svg>`;
+const LOGO = `<svg class="m" aria-hidden="true"><use href="#sg-mark"></use></svg><svg class="w" role="img" aria-label="StoryGrain"><use href="#sg-word"></use></svg>`;
 const ICON = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
   content: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>',
@@ -54,7 +55,7 @@ async function api(action, body = {}) {
 function renderLogin(msg = '') {
   document.title = 'Sign in · Storygrain';
   app.innerHTML = `<div class="login"><div class="box">
-    <a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a>
+    <a class="logo" href="${HOME}">${LOGO}</a>
     <h1>Client portal</h1>
     <p>Enter the email we have on file and we'll send you a sign-in link.</p>
     <form id="lf"><label for="em">Email</label><input class="input" id="em" type="email" autocomplete="email" required placeholder="you@company.com">
@@ -66,7 +67,7 @@ function renderLogin(msg = '') {
     const btn = $('#go'); btn.disabled = true; btn.textContent = 'Sending…'; $('#lerr').textContent = '';
     try {
       const r = await api('login', { email: $('#em').value.trim(), redirect: HOME });
-      $('.box').innerHTML = `<a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a><h1>Check your email</h1><p>${esc(r.message)}</p><p class="hint" style="margin-top:14px">The link opens your portal in this browser. It expires in an hour.</p><button class="btn ghost" style="margin-top:18px" onclick="location.reload()">Use a different email</button>`;
+      $('.box').innerHTML = `<a class="logo" href="${HOME}">${LOGO}</a><h1>Check your email</h1><p>${esc(r.message)}</p><p class="hint" style="margin-top:14px">The link opens your portal in this browser. It expires in an hour.</p><button class="btn ghost" style="margin-top:18px" onclick="location.reload()">Use a different email</button>`;
     } catch (err) { btn.disabled = false; btn.textContent = 'Email me a link'; $('#lerr').textContent = err.message; }
   };
 }
@@ -76,7 +77,7 @@ const TABS = [['home', 'Home'], ['content', 'Content'], ['requests', 'Requests']
 function shell() {
   const waiting = data.waiting.length;
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
-  <header class="bar"><div class="bar-in"><a class="logo" href="#home">${MARK}<b>StoryGrain</b></a>
+  <header class="bar"><div class="bar-in"><a class="logo" href="#home">${LOGO}</a>
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
     <nav class="tabs">${TABS.map(([k, l]) => `<a href="#${k}" data-t="${k}" class="${tab === k ? 'on' : ''}">${icon(k)}<span>${l}</span>${k === 'home' && waiting ? `<span class="ct">${waiting}</span>` : ''}</a>`).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
@@ -327,7 +328,7 @@ async function boot() {
   try { await load(); }
   catch (e) {
     if (e.message === 'signed out') return;
-    app.innerHTML = `<div class="login"><div class="box"><a class="logo" href="${HOME}">${MARK}<b>StoryGrain</b></a><h1>Hmm.</h1><p>${esc(e.message)}</p><button class="btn ghost" style="margin-top:16px" id="so">Sign out</button></div></div>`;
+    app.innerHTML = `<div class="login"><div class="box"><a class="logo" href="${HOME}">${LOGO}</a><h1>Hmm.</h1><p>${esc(e.message)}</p><button class="btn ghost" style="margin-top:16px" id="so">Sign out</button></div></div>`;
     $('#so').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
   }
 }
