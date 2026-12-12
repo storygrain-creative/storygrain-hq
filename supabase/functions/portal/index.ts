@@ -195,6 +195,18 @@ async function findOrMake(tok: string, name: string, parent?: string) {
   const f = await gdrive(tok, `${DAPI}?fields=id`, { method: "POST", body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", ...(parent ? { parents: [parent] } : {}) }) });
   return f.id as string;
 }
+// Client uploads live in "Uploads" (renamed from the first version's "From client" if it's there).
+async function uploadsFolder(tok: string, coFolder: string) {
+  const find = async (name: string) => {
+    const where = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${qs(name)}' and '${coFolder}' in parents`;
+    const { files = [] } = await gdrive(tok, `${DAPI}?q=${encodeURIComponent(where)}&fields=files(id)&pageSize=1`);
+    return files[0]?.id as string | undefined;
+  };
+  const cur = await find("Uploads"); if (cur) return cur;
+  const old = await find("From client");
+  if (old) { await gdrive(tok, `${DAPI}/${old}?fields=id`, { method: "PATCH", body: JSON.stringify({ name: "Uploads" }) }); return old; }
+  return await findOrMake(tok, "Uploads", coFolder);
+}
 async function clientFolder(tok: string, companyId: string, kind: string) {
   const { data: rootRow } = await admin.from("app_secrets").select("value").eq("key", "drive_clients_root").maybeSingle();
   let root = rootRow?.value as string | undefined;
@@ -203,7 +215,7 @@ async function clientFolder(tok: string, companyId: string, kind: string) {
   const { data: co } = await admin.from("companies").select("name,drive_folder_id").eq("id", companyId).single();
   let coFolder = co.drive_folder_id;
   if (!(await ok(coFolder))) { coFolder = await findOrMake(tok, folderName(co.name), root); await admin.from("companies").update({ drive_folder_id: coFolder }).eq("id", companyId); }
-  const from = await findOrMake(tok, "From client", coFolder);
+  const from = await uploadsFolder(tok, coFolder);
   return await findOrMake(tok, kind, from);
 }
 async function driveReady() {
@@ -548,7 +560,7 @@ async function uploadDone(who: any, b: any) {
   await admin.from("client_files").insert({ company_id: who.companyId, drive_file_id: f.id, drive_url: f.webViewLink, folder: kind, name: f.name, size: Number(f.size) || null, mime: f.mimeType, uploaded_by: who.name || who.email });
   const since = new Date(Date.now() - 3600e3).toISOString();
   const { data: recent } = await admin.from("tasks").select("id").eq("company_id", who.companyId).eq("done", false).like("title", "New files from%").gte("created_at", since).limit(1);
-  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal (Drive: Clients / ${co?.name} / From client)`, who.companyId, 1);
+  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal (Drive: Clients / ${co?.name} / Uploads)`, who.companyId, 1);
   return { ok: true, folder: kind };
 }
 

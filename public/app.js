@@ -365,6 +365,7 @@ function taskRow(t) {
     ${t.created_by === 'Client portal' && !t.done ? (/^Add-on request/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Review</button>` : /^Client /.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Open</button>` : '') : ''}</div>`;
 }
 function bindTaskChecks(el) {
+  $$('.tkmore', el).forEach(b => b.onclick = () => { $$('.tkx.hide', b.parentElement).forEach(x => x.classList.remove('hide')); b.remove(); });
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
   $$('[data-open-task]', el).forEach(sp => sp.onclick = (e) => { if (e.target.closest('a,button')) return; taskModal(sp.dataset.openTask); });
   $$('[data-reply-task]', el).forEach(b => b.onclick = async (e) => { e.preventDefault(); e.stopPropagation();
@@ -628,7 +629,8 @@ function bindNotes(v, reload) {
 }
 function tasksCard(t, link, comps) {
   return `<div class="card"><h2>Tasks<span class="mono">${t.filter(x => !x.done).length} open</span></h2>
-    <div class="rows">${t.map(taskRow).join('') || '<div class="empty">No tasks.</div>'}</div>
+    <div class="rows">${(() => { const open = t.filter(x => !x.done), done = t.filter(x => x.done).sort((a, b) => (b.created_at || '').localeCompare(a.created_at || '')); const shown = Math.max(3, open.length);
+      const list = [...open, ...done]; return list.map((x, n) => n < shown ? taskRow(x) : `<div class="tkx hide">${taskRow(x)}</div>`).join('') + (list.length > shown ? `<button class="link tkmore" style="margin-top:6px;font-size:13px">Show all ${list.length}</button>` : ''); })() || '<div class="empty">No tasks.</div>'}</div>
     <form id="ta" data-link='${esc(JSON.stringify(link))}' style="display:flex;gap:6px;margin-top:10px;flex-wrap:wrap">
       <input class="input" id="tt" placeholder="New task" style="flex:1;min-width:160px">
       ${!link.company_id && comps ? `<select class="input" id="tc" required style="flex:1;min-width:150px"><option value="">Which company?</option>${comps.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select>` : ''}
@@ -717,10 +719,10 @@ async function companyPage(id) {
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
-        ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
+        ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(4, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(4, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -797,7 +799,7 @@ function activityCard({ notes, mails, hist, books, items, trips }, link) {
   items.forEach(d => ev.push({ at: d.created_at, kind: 'Delivery', title: `Added ${d.title || 'a deliverable'}`, sub: d.stage, who: d.created_by }));
   trips.forEach(t => ev.push({ at: t.created_at || t.trip_date, kind: 'Miles', title: `${t.driver} drove ${Number(t.miles).toFixed(1)} mi`, sub: t.purpose || '' }));
   ev.sort((a, b) => new Date(b.at) - new Date(a.at));
-  const LIM = 8;
+  const LIM = 4;
   return `<div class="card"><h2>Activity<span class="mono">${ev.length}</span></h2>
     <details style="margin-bottom:6px"><summary class="link" style="list-style:none">+ Add a note</summary>
       <div style="margin-top:10px"><input class="input" id="nt" placeholder="Title" style="width:100%;margin-bottom:8px">
@@ -1610,23 +1612,25 @@ function portalCard(pt, isClient) {
   const pl = pt.plan;
   if (!pl) return isClient || pt.users.length ? `<div class="card o6"><h2>Client portal</h2><div class="empty">Not set up yet. <button class="link" id="pt-setup">Set up their plan and portal</button></div></div>`
     : `<div class="card o6"><h2>Client portal</h2><div class="empty" style="font-size:13px">For clients once they sign. <button class="link" id="pt-setup">Set it up anyway</button></div></div>`;
-  const minEnd = pl.start_date ? new Date(addMonthsYmd(pl.start_date, pl.min_months || 3) + 'T12:00:00Z').getTime() - 864e5 : null;
-  const open = pt.reqs.filter(r => r.status === 'Open');
-  const nextShoots = pt.shoots.filter(x => x.status === 'Scheduled' && new Date(x.starts_at) > new Date()).reverse();
-  return `<div class="card o6"><h2>Client portal${pl.is_test ? ' <span class="pill">Test</span>' : ''}<span class="mono">${esc(pl.package)} · ${pl.monthly_price ? '$' + Number(pl.monthly_price).toLocaleString() + '/mo' : ''}</span></h2>
-    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><a class="btn sm" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a><button class="btn sm ghost" id="pt-plan">Edit plan</button><button class="btn sm ghost" id="pt-shoot">+ Shoot</button><button class="btn sm ghost" id="pt-report">+ Report</button>${pl.stripe_subscription_id ? '' : '<button class="btn sm ghost" id="pt-bill">Start billing</button>'}</div>
-    <dl class="kv">
-      <dt>Status</dt><dd>${esc(pl.status)}${pl.end_date ? ' · ends ' + fmtDate(pl.end_date) : ''}</dd>
-      <dt>Billing</dt><dd>${pl.stripe_customer_id ? `<div id="pt-billing" class="muted" style="font-size:13px">Loading from Stripe…</div>` : '<span class="muted">Not set up</span>'}</dd>
-      <dt>Started</dt><dd>${pl.start_date ? fmtDate(pl.start_date) + (minEnd ? ` · minimum through ${fmtDate(new Date(minEnd).toISOString().slice(0, 10))}` : '') : '<span class="muted">Not set</span>'}</dd>
-      <dt>Each month</dt><dd>${[pl.shoot_hours ? pl.shoot_hours + ' hr shoot' : null, pl.videos_included ? pl.videos_included + ' videos' : 'videos per plan', pl.photos_included ? pl.photos_included + ' photos' : 'full photo library'].filter(Boolean).join(' · ')}</dd>
-      <dt>Logins</dt><dd>${pt.users.map(u => `<div style="margin-bottom:6px"><div style="overflow-wrap:anywhere">${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}</div><div class="muted" style="font-size:12px">${u.last_seen_at ? 'Seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'Never signed in'} · <button class="link" data-pt-user="${u.id}" style="font-size:12px">${u.active ? 'Turn off' : 'Turn on'}</button></div></div>`).join('') || '<span class="muted">None yet</span>'}
-        <button class="link" id="pt-adduser" style="font-size:12.5px">+ Add login</button></dd>
-      ${nextShoots.length ? `<dt>Shoots</dt><dd>${nextShoots.map(x => `<div>${fmtDate(x.starts_at.slice(0, 10))} ${new Date(x.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${x.hours} hr${x.location ? ' · ' + esc(x.location) : ''} <button class="link" data-pt-shoot="${x.id}" style="font-size:12px">edit</button></div>`).join('')}</dd>` : ''}
-    </dl>
-    ${pt.reqs.some(r => r.status === 'Open') ? `<p style="margin:12px 0 0;font-size:13.5px"><b>${pt.reqs.filter(r => r.status === 'Open').length} open request${pt.reqs.filter(r => r.status === 'Open').length > 1 ? 's' : ''}</b> · see Client requests</p>` : ''}
-    ${pt.files.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Files they sent <span class="muted" style="font-weight:400;font-size:12.5px">Drive: Clients / this company / From client</span></h3>${pt.files.slice(0, 8).map(f => `<div style="font-size:13.5px;padding:4px 0"><button class="link" data-pt-file="${f.id}" style="text-align:left;overflow-wrap:anywhere">${esc(f.name)}</button> <span class="muted" style="font-size:12px;white-space:nowrap">· ${f.folder ? esc(f.folder) + ' · ' : ''}${fmtDate(f.created_at.slice(0, 10))}</span></div>`).join('')}` : ''}
-    ${pt.reports.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Reports</h3>${pt.reports.map(r => `<div style="font-size:13.5px;padding:3px 0">${new Date(r.month + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} <button class="link" data-pt-rep="${r.id}" style="font-size:12px">edit</button></div>`).join('')}` : ''}
+  const minEnd = pl.start_date ? new Date(new Date(addMonthsYmd(pl.start_date, pl.min_months || 3) + 'T12:00:00Z').getTime() - 864e5).toISOString().slice(0, 10) : null;
+  const inMin = minEnd && minEnd >= today();
+  const nextShoot = pt.shoots.filter(x => x.status === 'Scheduled' && new Date(x.starts_at) > new Date()).sort((a, b) => a.starts_at.localeCompare(b.starts_at))[0];
+  const seen = pt.users.filter(u => u.last_seen_at).map(u => u.last_seen_at).sort().pop();
+  const each = [pl.shoot_hours ? pl.shoot_hours + ' hr shoot' : null, pl.videos_included ? pl.videos_included + ' videos' : 'videos per plan', pl.photos_included ? pl.photos_included + ' photos' : 'full photo library'].filter(Boolean).join(' · ');
+  const files = pt.files.slice(0, 3);
+  return `<div class="card o6 pcard">
+    <div class="pc-h"><h2 style="margin:0">Client portal</h2>${pl.is_test ? '<span class="pill">Test</span>' : ''}${pl.status !== 'Active' ? `<span class="pill dark">${esc(pl.status)}</span>` : ''}<a class="btn sm" style="margin-left:auto" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a></div>
+    <div class="pc-grid">
+      <div class="pc-t"><span class="mono">Plan</span><b>${esc(pl.package)}</b><span>${pl.monthly_price ? '$' + Number(pl.monthly_price).toLocaleString() + '/mo' : ''}</span></div>
+      <div class="pc-t" id="pt-billing"><span class="mono">Billing</span>${pl.stripe_customer_id ? '<b class="muted" style="font-weight:500">Loading…</b>' : '<b>Not set up</b><span><button class="link" id="pt-bill">Start billing</button></span>'}</div>
+      <div class="pc-t"><span class="mono">Term</span><b>${minEnd ? (inMin ? 'Through ' + fmtDate(minEnd) : 'Month to month') : 'Not set'}</b><span>${pl.start_date ? 'Started ' + fmtDate(pl.start_date) : '<button class="link" id="pt-plan2">Add start date</button>'}</span></div>
+      <div class="pc-t"><span class="mono">Portal</span><b>${pt.users.filter(u => u.active).length} login${pt.users.filter(u => u.active).length === 1 ? '' : 's'}</b><span>${seen ? 'Seen ' + fmtDate(seen.slice(0, 10)) : 'Not signed in yet'}</span></div>
+    </div>
+    <p class="muted" style="font-size:12.5px;margin:10px 0 0">Each month: ${esc(each)}</p>
+    <div class="pc-links"><button class="link" id="pt-plan">Edit plan</button><button class="link" id="pt-logins">Logins</button><button class="link" id="pt-shoot">+ Shoot</button><button class="link" id="pt-report">+ Report</button></div>
+    ${nextShoot ? `<div class="pc-sec"><span class="mono">Next shoot</span><div>${fmtDate(nextShoot.starts_at.slice(0, 10))}, ${new Date(nextShoot.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${nextShoot.hours} hr${nextShoot.location ? ' · ' + esc(nextShoot.location) : ''} <button class="link" data-pt-shoot="${nextShoot.id}" style="font-size:12px">edit</button></div></div>` : ''}
+    ${files.length ? `<div class="pc-sec"><span class="mono">Files they sent</span>${files.map(f => `<div class="pc-f"><button class="link" data-pt-file="${f.id}">${esc(f.name)}</button><span class="muted">${f.folder ? esc(f.folder) + ' · ' : ''}${fmtDate(f.created_at.slice(0, 10))}</span></div>`).join('')}${pt.files.length > 3 ? `<span class="muted" style="font-size:12px">+ ${pt.files.length - 3} more in Drive: Clients / Uploads</span>` : ''}</div>` : ''}
+    ${pt.reports.length ? `<div class="pc-sec"><span class="mono">Reports</span><div>${pt.reports.slice(0, 3).map(r => `<button class="link" data-pt-rep="${r.id}" style="margin-right:10px">${new Date(r.month + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</button>`).join('')}</div></div>` : ''}
   </div>`;
 }
 async function portalApi(body) {
@@ -1666,8 +1670,17 @@ function bindPortal(v, pt, co, reload) {
     });
   };
   const b = (sel, fn) => { const el = $(sel, v); if (el) el.onclick = fn; };
-  b('#pt-setup', planForm); b('#pt-plan', planForm);
-  b('#pt-adduser', () => {
+  b('#pt-setup', planForm); b('#pt-plan', planForm); b('#pt-plan2', planForm);
+  b('#pt-logins', () => {
+    modal(`<h2>Portal logins</h2><p class="muted" style="font-size:13px">They sign in at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')} with their email. No passwords.</p>
+      ${pt.users.map(u => `<div style="display:flex;gap:10px;align-items:center;padding:8px 0;border-top:1px solid var(--line)"><div style="flex:1;min-width:0"><div style="overflow-wrap:anywhere">${esc(u.name ? u.name + ' · ' : '')}${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}</div><div class="muted" style="font-size:12px">${u.last_seen_at ? 'Seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'Never signed in'}</div></div><button class="btn sm ghost" data-pt-user="${u.id}">${u.active ? 'Turn off' : 'Turn on'}</button></div>`).join('') || '<p class="muted">No logins yet.</p>'}
+      <div class="act"><button class="btn ghost" id="pt-adduser">+ Add login</button><button class="btn" id="cx">Done</button></div>`, (m) => {
+      $('#cx', m).onclick = () => m.remove();
+      $$('[data-pt-user]', m).forEach(el => el.onclick = async () => { const u = pt.users.find(x => x.id === el.dataset.ptUser); await q(sb.from('client_users').update({ active: !u.active }).eq('id', u.id)); m.remove(); toast(u.active ? 'Login turned off' : 'Login turned on'); reload(); });
+      $('#pt-adduser', m).onclick = () => { m.remove(); addLogin(); };
+    });
+  });
+  const addLogin = () => {
     const withEmail = co.people.filter(x => x.email && !pt.users.some(u => u.email === x.email.toLowerCase()));
     modal(`<h2>Add a portal login</h2><form id="puf">
       ${withEmail.length ? `<label>Person</label><select class="input" id="pu-p"><option value="">Someone else</option>${withEmail.map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.email)}</option>`).join('')}</select>` : ''}
@@ -1682,8 +1695,7 @@ function bindPortal(v, pt, co, reload) {
         await q(sb.from('client_users').insert({ company_id: co.id, person_id: pp?.id || null, email, name: pp ? pp.name : ($('#pu-n', s).value.trim() || null), created_by: who }));
         s.remove(); toast('Login added'); reload(); };
     });
-  });
-  $$('[data-pt-user]', v).forEach(el => el.onclick = async () => { const u = pt.users.find(x => x.id === el.dataset.ptUser); await q(sb.from('client_users').update({ active: !u.active }).eq('id', u.id)); toast(u.active ? 'Login turned off' : 'Login turned on'); reload(); });
+  };
   const shootForm = (x = {}) => {
     const local = x.starts_at ? new Date(new Date(x.starts_at).getTime() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '';
     modal(`<h2>${x.id ? 'Edit shoot' : 'Add a shoot'}</h2><form id="shf"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
@@ -1722,23 +1734,29 @@ function bindPortal(v, pt, co, reload) {
   b('#pt-report', () => reportForm());
   // live billing status from Stripe
   const bbox = $('#pt-billing', v);
-  if (bbox) portalApi({ action: 'billing_manage', as: co.id, op: 'summary' }).then((j) => {
+  if (bbox && pt.plan?.stripe_customer_id) portalApi({ action: 'billing_manage', as: co.id, op: 'summary' }).then((j) => {
     const bl = j.billing || {}; const open = (bl.invoices || []).filter(i => i.status === 'open');
     const money = (n) => '$' + Number(n).toLocaleString();
-    bbox.classList.remove('muted');
-    bbox.innerHTML = `<div>${bl.status ? `<span class="pill ${bl.status === 'active' ? '' : 'dark'}">${esc(bl.status === 'active' ? 'Active' : bl.status)}</span> ` : ''}${bl.test ? '<span class="pill">Test mode</span>' : ''}</div>
-      <div style="margin-top:4px">${bl.autopay ? `Autopay: ${esc(bl.autopay)}` : 'Autopay: off until their first invoice is paid'}</div>
-      ${bl.next_bill ? `<div style="margin-top:4px">Next bill ${fmtDate(bl.next_bill)}${bl.next_amount != null ? ' · ' + money(bl.next_amount) : ''}</div>${(bl.upcoming || []).map(u => `<div style="font-size:12.5px" class="muted">+ ${esc(u.description)} · ${money(u.amount)}</div>`).join('')}` : pt.plan.status === 'Ending' ? `<div style="margin-top:4px">Ends ${pt.plan.end_date ? fmtDate(pt.plan.end_date) : 'after this period'}</div>` : ''}
-      ${open.length ? `<div style="margin-top:4px;color:var(--error)">${open.length} unpaid · ${money(open.reduce((n, i) => n + i.amount_due, 0))}</div>` : (bl.invoices || []).length ? '<div style="margin-top:4px">All paid</div>' : ''}
-      ${(bl.invoices || []).slice(0, 4).map(i => `<div style="font-size:12.5px"><a class="link" href="${esc(i.view_url)}" target="_blank" rel="noopener">${money(i.total)} · ${fmtDate(i.created)}</a> <span class="muted">${esc(i.status)}</span></div>`).join('')}
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12.5px"><button class="link" id="pt-addon">Bill an add-on</button>${!bl.autopay && (bl.invoices || []).some(i => i.status === 'paid') ? '<button class="link" id="pt-auto">Turn on autopay</button>' : ''}
-        ${j.subscription ? (pt.plan.status === 'Ending' ? '<button class="link" id="pt-resume">Keep billing</button>' : '<button class="link" id="pt-cancel">Stop after this period</button>') : ''}
-        <a class="link" href="https://dashboard.stripe.com/${bl.test ? 'test/' : ''}customers/${esc(pt.plan.stripe_customer_id)}" target="_blank" rel="noopener">Open in Stripe</a></div>`;
+    const unpaid = open.reduce((n, i) => n + i.amount_due, 0);
+    bbox.innerHTML = `<span class="mono">Billing${bl.test ? ' · test' : ''}</span>
+      <b>${unpaid ? `<span style="color:var(--error)">${money(unpaid)} unpaid</span>` : bl.autopay ? 'Autopay on' : (bl.invoices || []).length ? 'Paid up' : 'First invoice'}</b>
+      <span>${bl.next_bill ? `Next ${fmtDate(bl.next_bill)}${bl.next_amount != null ? ' · ' + money(bl.next_amount) : ''}` : pt.plan.status === 'Ending' ? `Ends ${pt.plan.end_date ? fmtDate(pt.plan.end_date) : 'after this period'}` : ''}</span>
+      <span><button class="link" id="pt-billmore">Billing details</button></span>`;
+    $('#pt-billmore', bbox).onclick = () => modal(`<h2>Billing</h2>
+      <dl class="kv"><dt>Status</dt><dd>${esc(bl.status === 'active' ? 'Active' : bl.status || '')}${bl.test ? ' <span class="pill">Test mode</span>' : ''}</dd>
+        <dt>Autopay</dt><dd>${bl.autopay ? esc(bl.autopay) : 'Off until their first invoice is paid'}</dd>
+        ${bl.next_bill ? `<dt>Next bill</dt><dd>${fmtDate(bl.next_bill)}${bl.next_amount != null ? ' · ' + money(bl.next_amount) : ''}${(bl.upcoming || []).map(u => `<div class="muted" style="font-size:12.5px">includes ${esc(u.description)} · ${money(u.amount)}</div>`).join('')}</dd>` : ''}
+        <dt>Invoices</dt><dd>${(bl.invoices || []).slice(0, 6).map(i => `<div><a class="link" href="${esc(i.view_url)}" target="_blank" rel="noopener">${money(i.total)} · ${fmtDate(i.created)}</a> <span class="muted" style="font-size:12.5px">${esc(i.status)}</span></div>`).join('') || '<span class="muted">None yet</span>'}</dd></dl>
+      <div class="act" style="flex-wrap:wrap;justify-content:flex-start"><button class="btn sm ghost" id="bm-addon">Bill an add-on</button>${!bl.autopay && (bl.invoices || []).some(i => i.status === 'paid') ? '<button class="btn sm ghost" id="bm-auto">Turn on autopay</button>' : ''}
+        ${j.subscription ? (pt.plan.status === 'Ending' ? '<button class="btn sm ghost" id="bm-resume">Keep billing</button>' : '<button class="btn sm ghost" id="bm-cancel">Stop after this period</button>') : ''}
+        <a class="btn sm ghost" href="https://dashboard.stripe.com/${bl.test ? 'test/' : ''}customers/${esc(pt.plan.stripe_customer_id)}" target="_blank" rel="noopener">Open in Stripe</a><button class="btn sm" id="cx" style="margin-left:auto">Close</button></div>`, (m) => {
+        $('#cx', m).onclick = () => m.remove();
+        $('#bm-addon', m).onclick = () => { m.remove(); billAddon(co, {}, reload); };
+        if ($('#bm-auto', m)) $('#bm-auto', m).onclick = () => { m.remove(); act('autopay'); };
+        if ($('#bm-cancel', m)) $('#bm-cancel', m).onclick = () => { m.remove(); act('cancel', 'Stop billing after the current period? They keep access until then.'); };
+        if ($('#bm-resume', m)) $('#bm-resume', m).onclick = () => { m.remove(); act('resume'); };
+      });
     const act = async (op, confirmMsg) => { if (confirmMsg && !confirmBox(confirmMsg)) return; try { const r = await portalApi({ action: 'billing_manage', as: co.id, op }); toast(r.message); reload(); } catch (e) { toast(e.message); } };
-    if ($('#pt-cancel', bbox)) $('#pt-cancel', bbox).onclick = () => act('cancel', 'Stop billing after the current period? They keep access until then.');
-    if ($('#pt-resume', bbox)) $('#pt-resume', bbox).onclick = () => act('resume');
-    $('#pt-addon', bbox).onclick = () => billAddon(co, {}, reload);
-    if ($('#pt-auto', bbox)) $('#pt-auto', bbox).onclick = () => act('autopay');
   }).catch((e) => { bbox.textContent = e.message; });
   b('#pt-bill', () => {
     const pl = pt.plan;
