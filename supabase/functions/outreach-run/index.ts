@@ -123,6 +123,8 @@ async function syncGmail(g: any, log: any[]) {
     const sent = fromAddr === TEAM;
     const others = sent ? [...parseAddrs(header(m, "To")), ...parseAddrs(header(m, "Cc"))].filter((a) => a !== TEAM) : [fromAddr];
     const at = new Date(Number(m.internalDate)).toISOString();
+    // portal sign-in links are automatic; keep them off company timelines
+    if (sent && /^Your Storygrain sign-in link/.test(header(m, "Subject"))) continue;
     // a reply or bounce in a thread HQ started: stop that sequence
     const enr: any = !sent && byThread.get(m.threadId);
     if (enr) {

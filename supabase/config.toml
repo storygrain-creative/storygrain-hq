@@ -32,3 +32,6 @@ verify_jwt = false
 
 [functions.outreach-run]
 verify_jwt = false
+
+[functions.portal]
+verify_jwt = false

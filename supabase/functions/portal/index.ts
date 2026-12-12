@@ -1,0 +1,295 @@
+// Client portal API for client.storygrain.co.
+// JWT verification is off at the gateway; this function checks the Supabase session itself.
+//
+// POST {action:'login', email, redirect}         -> emails a sign-in link from hello@ (only to emails in client_users)
+// POST {action:'dashboard', as?}                 -> everything the client sees, for their company only
+// POST {action:'review', id, decision, feedback} -> approve a deliverable or ask for changes
+// POST {action:'request', kind, addon, subject, body}
+// POST {action:'upload_start', name, size, mime} -> signed upload into the private client-files bucket
+// POST {action:'upload_done', path, name, size, mime}
+// POST {action:'file_url', id}                   -> short-lived download link
+//
+// A signed-in team member can pass `as` (a company id) to see a client's portal read-only.
+// Only client-safe fields leave this function: never notes, emails, deals, outreach or other companies.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const TEAM = "hello@storygrain.co";
+const TZ = "America/Chicago";
+const REDIRECTS = ["https://client.storygrain.co", "https://storygrain-creative.github.io/storygrain-hq"];
+const MAX_UPLOAD = 50 * 1024 * 1024;
+const VIDEO = ["Reel", "Short video", "Long video"];
+const PHOTO = ["Photo set"];
+const ADDONS = [
+  { name: "Extra short-form video edit", price: "$150" },
+  { name: "Long-form video edit (2 to 5 min)", price: "$750" },
+  { name: "Extra on-location shoot time", price: "$200/hr" },
+  { name: "Website, logo or brand identity", price: "Quoted" },
+  { name: "Print design", price: "Quoted" },
+  { name: "Event coverage or brand film", price: "Quoted" },
+];
+const STAGE_LABEL: Record<string, string> = { Planned: "Planned", Shooting: "Filming", Editing: "Editing", "Client review": "Ready for your review", Approved: "Approved", Posted: "Posted" };
+
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type", "access-control-allow-methods": "POST,OPTIONS" };
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "content-type": "application/json" } });
+class Oops extends Error { constructor(msg: string, public status = 400) { super(msg); } }
+
+const ymd = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: TZ });
+const addDays = (s: string, n: number) => { const d = new Date(s + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+const addMonths = (s: string, n: number) => { const [y, m, d] = s.split("-").map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(d, last)); return t.toISOString().slice(0, 10); };
+const monthStart = (s: string) => s.slice(0, 8) + "01";
+const monthEnd = (s: string) => addDays(addMonths(monthStart(s), 1), -1);
+const workDate = (d: any) => d.post_date || d.due || d.shoot_date || null;
+const clean = (v: unknown, max = 4000) => String(v ?? "").trim().slice(0, max);
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]!));
+
+/* ---------- Gmail (sign-in links come from hello@) ---------- */
+async function gmailToken() {
+  const { data } = await admin.from("app_secrets").select("value").eq("key", "gmail_refresh_token").maybeSingle();
+  if (!data) throw new Error("Google not connected");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: Deno.env.get("GOOGLE_CLIENT_ID")!, client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET")!, refresh_token: data.value, grant_type: "refresh_token" }) }).then((r) => r.json());
+  if (!r.access_token) throw new Error("Google token refresh failed");
+  return r.access_token as string;
+}
+const b64 = (s: string) => btoa(unescape(encodeURIComponent(s)));
+const b64url = (s: string) => b64(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const wrap = (s: string) => (b64(s).match(/.{1,76}/g) || []).join("\r\n");
+const encH = (s: string) => /^[\x20-\x7e]*$/.test(s) ? s : `=?UTF-8?B?${b64(s)}?=`;
+async function sendMail(to: string, subject: string, html: string, text: string) {
+  const tok = await gmailToken();
+  const bd = "sg" + crypto.randomUUID().replace(/-/g, "");
+  const raw = [`From: ${encH("Storygrain Creative")} <${TEAM}>`, `To: ${to}`, `Subject: ${encH(subject)}`, "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${bd}"`, "", `--${bd}`, "Content-Type: text/plain; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(text.replace(/\r?\n/g, "\r\n")),
+    `--${bd}`, "Content-Type: text/html; charset=UTF-8", "Content-Transfer-Encoding: base64", "", wrap(html), `--${bd}--`, ""].join("\r\n");
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me/messages/send", { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, body: JSON.stringify({ raw: b64url(raw) }) });
+  if (!r.ok) throw new Error("Gmail send: " + (await r.text()).slice(0, 200));
+}
+function loginEmail(name: string, link: string) {
+  const first = (name || "").split(/\s+/)[0];
+  const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1EDE6;padding:32px 16px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#2D3A33;padding:20px 28px;color:#F1EDE6;font-size:18px;font-weight:800;letter-spacing:-.01em">StoryGrain</td></tr>
+<tr><td style="padding:28px">
+<p style="margin:0 0 14px;font-size:16px">${first ? `Hi ${esc(first)},` : "Hi,"}</p>
+<p style="margin:0 0 22px;font-size:16px;line-height:1.5">Here's your link to sign in to your Storygrain client portal.</p>
+<p style="margin:0 0 22px"><a href="${link}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">The link works once and expires in an hour. If you didn't ask for it, you can ignore this email.</p>
+</td></tr></table></td></tr></table></body></html>`;
+  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nHere's your link to sign in to your Storygrain client portal:\n${link}\n\nThe link works once and expires in an hour. If you didn't ask for it, you can ignore this email.\n\nStorygrain Creative`;
+  return { html, text };
+}
+
+/* ---------- who's asking ---------- */
+async function caller(req: Request, as?: string) {
+  const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  if (!tok) throw new Oops("Please sign in again.", 401);
+  const { data } = await admin.auth.getUser(tok);
+  const email = (data?.user?.email || "").toLowerCase();
+  if (!email) throw new Oops("Please sign in again.", 401);
+  const { data: team } = await admin.from("team_members").select("name").eq("email", email).maybeSingle();
+  if (team) {
+    if (!as) throw new Oops("Pick a client in HQ and use View as client.", 403);
+    const { data: co } = await admin.from("companies").select("id").eq("id", as).maybeSingle();
+    if (!co) throw new Oops("That client wasn't found.", 404);
+    return { email, name: team.name as string, companyId: co.id as string, team: true };
+  }
+  const { data: cu } = await admin.from("client_users").select("id,company_id,name,active").eq("email", email).maybeSingle();
+  if (!cu || !cu.active) throw new Oops("This email doesn't have portal access. Reply to any of our emails and we'll sort it out.", 403);
+  return { email, name: (cu.name as string) || "", companyId: cu.company_id as string, team: false, userId: cu.id as string };
+}
+
+/* ---------- dashboard ---------- */
+async function dashboard(who: any) {
+  const id = who.companyId;
+  const today = ymd(new Date());
+  const in14 = addDays(today, 14);
+  const mStart = monthStart(today), mEnd = monthEnd(today);
+  const histStart = addMonths(mStart, -5);
+  const [{ data: co }, { data: plan }, { data: items }, { data: shoots }, { data: reqs }, { data: files }, { data: reports }] = await Promise.all([
+    admin.from("companies").select("name").eq("id", id).single(),
+    admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test").eq("company_id", id).maybeSingle(),
+    admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at").eq("company_id", id).eq("client_visible", true),
+    admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
+    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
+    admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
+    admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
+  ]);
+  if (!who.team && who.userId) await admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId);
+
+  const work = (items || []).map((d: any) => ({ ...d, date: workDate(d), stage_label: STAGE_LABEL[d.stage] || d.stage }));
+  const inMonth = (d: any, a: string, b: string) => d.date && d.date >= a && d.date <= b;
+  const done = (d: any) => ["Approved", "Posted"].includes(d.stage);
+  const sum = (arr: any[]) => arr.reduce((n, d) => n + (Number(d.qty) || 1), 0);
+
+  const usage = (a: string, b: string) => {
+    const m = work.filter((d: any) => inMonth(d, a, b));
+    const v = m.filter((d: any) => VIDEO.includes(d.kind)), p = m.filter((d: any) => PHOTO.includes(d.kind));
+    const sh = (shoots || []).filter((s: any) => { const day = ymd(new Date(s.starts_at)); return day >= a && day <= b; });
+    const pastHours = sh.filter((s: any) => s.status === "Done" || new Date(s.starts_at) < new Date()).reduce((n: number, s: any) => n + Number(s.hours || 0), 0);
+    return {
+      start: a, end: b,
+      videos: { delivered: sum(v.filter(done)), planned: sum(v), included: plan?.videos_included ?? null },
+      photos: { delivered: sum(p.filter(done)), planned: sum(p), included: plan?.photos_included ?? null },
+      shoot_hours: { used: pastHours, scheduled: sh.reduce((n: number, s: any) => n + Number(s.hours || 0), 0), included: plan?.shoot_hours ?? null },
+      pieces: { delivered: m.filter(done).length, total: m.length, posted: m.filter((d: any) => d.stage === "Posted").length },
+    };
+  };
+
+  const upcoming: any[] = [];
+  for (const s of shoots || []) {
+    const day = ymd(new Date(s.starts_at));
+    if (day >= today && day <= in14 && s.status === "Scheduled") upcoming.push({ date: day, at: s.starts_at, type: "Shoot", title: `Shoot day (${Number(s.hours)} hr${Number(s.hours) === 1 ? "" : "s"})`, detail: [s.location, s.details].filter(Boolean).join(" · ") });
+  }
+  for (const d of work) {
+    if (d.post_date && d.post_date >= today && d.post_date <= in14 && d.stage !== "Posted") upcoming.push({ date: d.post_date, type: "Goes live", title: d.title, detail: d.kind, id: d.id });
+    else if (d.due && d.due >= today && d.due <= in14 && !done(d)) upcoming.push({ date: d.due, type: "Delivery", title: d.title, detail: d.kind, id: d.id });
+  }
+  upcoming.sort((a, b) => (a.at || a.date).localeCompare(b.at || b.date));
+
+  const waiting = work.filter((d: any) => d.stage === "Client review").map((d: any) => ({ id: d.id, title: d.title, kind: d.kind, due: d.due, review_url: d.review_url, rounds: (d.client_feedback || "").split("\n---\n").filter(Boolean).length }));
+
+  let agreement = null;
+  if (plan?.start_date) {
+    const minEnd = addDays(addMonths(plan.start_date, plan.min_months || 3), -1);
+    agreement = { start_date: plan.start_date, min_months: plan.min_months || 3, min_end: minEnd, in_minimum: today <= minEnd, status: plan.status, end_date: plan.end_date };
+  }
+  const months = [];
+  for (let i = 0; i < 6; i++) { const a = addMonths(mStart, -i); if (plan?.start_date && monthEnd(a) < plan.start_date) break; months.push(usage(a, monthEnd(a))); }
+
+  return {
+    viewer: { name: who.name, email: who.email, team: !!who.team },
+    company: { name: co?.name || "" },
+    plan: plan ? { package: plan.package, monthly_price: plan.monthly_price, status: plan.status, is_test: plan.is_test,
+      shoot_hours: plan.shoot_hours, videos_included: plan.videos_included, photos_included: plan.photos_included,
+      next_bill: plan.status === "Active" ? addMonths(mStart, 1) : null } : null,
+    agreement,
+    month: usage(mStart, mEnd),
+    months,
+    upcoming,
+    waiting,
+    work: work.filter((d: any) => !d.date || d.date >= histStart).sort((a: any, b: any) => (b.date || "9999").localeCompare(a.date || "9999"))
+      .map(({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at }: any) =>
+        ({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at })),
+    requests: reqs || [],
+    files: files || [],
+    reports: reports || [],
+    addons: ADDONS,
+    contact: { email: TEAM },
+  };
+}
+
+/* ---------- actions ---------- */
+async function addTask(title: string, companyId: string, dueInDays = 1) {
+  const { data } = await admin.from("tasks").insert({ title: title.slice(0, 200), company_id: companyId, due: addDays(ymd(new Date()), dueInDays), created_by: "Client portal" }).select("id").single();
+  return data?.id as string | undefined;
+}
+
+async function review(who: any, b: any) {
+  const decision = b.decision === "approve" ? "approve" : b.decision === "changes" ? "changes" : null;
+  if (!decision) throw new Oops("Pick approve or request changes.");
+  const { data: d } = await admin.from("deliverables").select("id,title,stage,company_id,client_visible,client_feedback").eq("id", b.id).maybeSingle();
+  if (!d || d.company_id !== who.companyId || !d.client_visible) throw new Oops("That item wasn't found.", 404);
+  if (d.stage !== "Client review") throw new Oops("This one isn't waiting on your review anymore.");
+  const now = new Date().toISOString();
+  if (decision === "approve") {
+    await admin.from("deliverables").update({ stage: "Approved", client_decision: "Approved", client_reviewed_at: now }).eq("id", d.id);
+    return { ok: true, message: "Approved. Thanks!" };
+  }
+  const feedback = clean(b.feedback, 3000);
+  if (!feedback) throw new Oops("Tell us what you'd like changed.");
+  const entry = `${ymd(new Date())} (${who.name || who.email}): ${feedback}`;
+  const all = d.client_feedback ? `${d.client_feedback}\n---\n${entry}` : entry;
+  await admin.from("deliverables").update({ stage: "Editing", client_decision: "Changes requested", client_reviewed_at: now, client_feedback: all }).eq("id", d.id);
+  await addTask(`Changes requested: ${d.title}`, who.companyId, 2);
+  return { ok: true, message: "Got it. We'll make the changes and send it back for review." };
+}
+
+async function request(who: any, b: any) {
+  const kind = ["Question", "Add-on", "Change", "Other"].includes(b.kind) ? b.kind : "Question";
+  const subject = clean(b.subject, 160), body = clean(b.body, 4000);
+  const addon = kind === "Add-on" ? clean(b.addon, 120) || null : null;
+  if (!subject && !addon) throw new Oops("Add a short subject.");
+  const title = subject || addon!;
+  const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
+  const taskId = await addTask(`${kind === "Add-on" ? "Add-on request" : "Client " + kind.toLowerCase()} from ${co?.name}: ${title}`, who.companyId, 1);
+  await admin.from("client_requests").insert({ company_id: who.companyId, kind, addon, subject: title, body: body || null, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
+  return { ok: true, message: "Sent. We'll get back to you within one business day." };
+}
+
+async function uploadStart(who: any, b: any) {
+  const size = Number(b.size) || 0;
+  if (size <= 0) throw new Oops("That file looks empty.");
+  if (size > MAX_UPLOAD) throw new Oops("That file is over 50 MB. Send big videos as a Google Drive or Dropbox link in a request instead.");
+  const name = clean(b.name, 140).replace(/[^\w.\- ()]+/g, "_") || "file";
+  const path = `${who.companyId}/${crypto.randomUUID()}/${name}`;
+  const { data, error } = await admin.storage.from("client-files").createSignedUploadUrl(path);
+  if (error) throw new Error("Upload: " + error.message);
+  return { path, token: data.token };
+}
+
+async function uploadDone(who: any, b: any) {
+  const path = clean(b.path, 400);
+  if (!path.startsWith(who.companyId + "/")) throw new Oops("That upload doesn't belong to you.", 403);
+  const dir = path.split("/").slice(0, 2).join("/"), file = path.split("/").slice(2).join("/");
+  const { data: list } = await admin.storage.from("client-files").list(dir);
+  const obj = (list || []).find((o: any) => o.name === file);
+  if (!obj) throw new Oops("The upload didn't finish. Try again.");
+  const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
+  await admin.from("client_files").upsert({ company_id: who.companyId, path, name: clean(b.name, 200) || file, size: obj.metadata?.size ?? (Number(b.size) || null), mime: obj.metadata?.mimetype || clean(b.mime, 100) || null, uploaded_by: who.name || who.email }, { onConflict: "path" });
+  const since = new Date(Date.now() - 3600e3).toISOString();
+  const { data: recent } = await admin.from("tasks").select("id").eq("company_id", who.companyId).eq("done", false).like("title", "New files from%").gte("created_at", since).limit(1);
+  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal`, who.companyId, 1);
+  return { ok: true };
+}
+
+async function fileUrl(who: any, b: any) {
+  const { data: f } = await admin.from("client_files").select("path,company_id,name").eq("id", b.id).maybeSingle();
+  if (!f || f.company_id !== who.companyId) throw new Oops("That file wasn't found.", 404);
+  const { data, error } = await admin.storage.from("client-files").createSignedUrl(f.path, 600, { download: f.name });
+  if (error) throw new Error(error.message);
+  return { url: data.signedUrl };
+}
+
+async function login(b: any) {
+  const email = clean(b.email, 200).toLowerCase();
+  const redirect = clean(b.redirect, 300);
+  const generic = { ok: true, message: "If that email has portal access, a sign-in link is on its way. Check your inbox." };
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) throw new Oops("Enter a valid email.");
+  if (!REDIRECTS.some((r) => redirect === r || redirect.startsWith(r + "/"))) throw new Oops("Sign in from client.storygrain.co.");
+  const { data: cu } = await admin.from("client_users").select("id,name,active,last_link_at,link_count").eq("email", email).maybeSingle();
+  if (!cu || !cu.active) return generic;
+  const recent = cu.last_link_at && Date.now() - new Date(cu.last_link_at).getTime() < 3600e3;
+  if (recent && cu.link_count >= 5) throw new Oops("That's a lot of sign-in links in an hour. Use the newest one in your inbox, or try again later.", 429);
+  const { error: ce } = await admin.auth.admin.createUser({ email, email_confirm: true });
+  if (ce && !/already|registered|exists/i.test(ce.message)) throw new Error("Account: " + ce.message);
+  const { data: link, error } = await admin.auth.admin.generateLink({ type: "magiclink", email, options: { redirectTo: redirect } });
+  if (error || !link?.properties?.action_link) throw new Error("Link: " + (error?.message || "no link"));
+  const mail = loginEmail(cu.name || "", link.properties.action_link);
+  await sendMail(email, "Your Storygrain sign-in link", mail.html, mail.text);
+  await admin.from("client_users").update({ last_link_at: new Date().toISOString(), link_count: recent ? cu.link_count + 1 : 1 }).eq("id", cu.id);
+  return generic;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  if (req.method !== "POST") return json({ error: "Not found" }, 404);
+  try {
+    const b = await req.json().catch(() => ({}));
+    if (b.action === "login") return json(await login(b));
+    const who = await caller(req, b.as);
+    if (b.action === "dashboard") return json(await dashboard(who));
+    if (b.action === "file_url") return json(await fileUrl(who, b));
+    if (who.team) throw new Oops("You're viewing this client's portal as the team, so this is view only.", 403);
+    if (b.action === "review") return json(await review(who, b));
+    if (b.action === "request") return json(await request(who, b));
+    if (b.action === "upload_start") return json(await uploadStart(who, b));
+    if (b.action === "upload_done") return json(await uploadDone(who, b));
+    throw new Oops("Unknown action.");
+  } catch (err) {
+    if (err instanceof Oops) return json({ error: err.message }, err.status);
+    console.error(err);
+    return json({ error: "Something went wrong on our end. Try again, or email hello@storygrain.co." }, 500);
+  }
+});
