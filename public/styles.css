@@ -369,3 +369,4 @@ input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-wi
 .pc-f{display:flex;gap:8px;align-items:baseline;padding:2px 0}
 .pc-f .link{text-align:left;overflow-wrap:anywhere;flex:1;min-width:0}
 .pc-f .muted{font-size:12px;white-space:nowrap}
+.hide{display:none!important}
