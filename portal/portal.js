@@ -224,7 +224,7 @@ function viewer(albumId, idx) {
     bg.innerHTML = `<div class="viewer" role="dialog" aria-modal="true" aria-label="${esc(f.name)}">
       <div class="vtop"><div class="vt"><b>${esc(f.name)}</b><span>${esc(album.name)} · ${i + 1} of ${album.files.length}${f.size ? ' · ' + fmtSize(f.size) : ''}</span></div>
         <a class="btn sm" href="${dlUrl(f.id)}" target="_blank" rel="noopener">Download</a><button class="vx" aria-label="Close">×</button></div>
-      <div class="vstage">${stage}
+      <div class="vstage">${k !== 'file' ? '<span class="vload">Loading preview…</span>' : ''}${stage}
         ${album.files.length > 1 ? `<button class="vnav prev" aria-label="Previous">‹</button><button class="vnav next" aria-label="Next">›</button>` : ''}</div></div>`;
     $('.vx', bg).onclick = close;
     if (album.files.length > 1) { $('.prev', bg).onclick = () => step(-1); $('.next', bg).onclick = () => step(1); }
