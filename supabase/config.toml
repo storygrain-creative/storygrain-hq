@@ -35,3 +35,6 @@ verify_jwt = false
 
 [functions.portal]
 verify_jwt = false
+
+[functions.drive]
+verify_jwt = false

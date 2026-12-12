@@ -17,9 +17,11 @@ a{color:inherit}
 .shell{display:grid;grid-template-columns:232px 1fr;min-height:100vh}
 .side{background:var(--forest);color:var(--cream);padding:22px 14px;display:flex;flex-direction:column;gap:4px;position:sticky;top:0;height:100vh}
 .brand{display:flex;align-items:center;gap:10px;padding:4px 10px 22px}
-.brand>span:first-child{width:17px;flex:none;justify-content:center;margin:0}
-.brand svg{width:17px;height:30px}
-.brand b{font-weight:800;letter-spacing:.02em}
+.brand .bm{width:14px;height:32px;flex:none;color:var(--sage)}
+.brand .bw{width:118px;height:13px;flex:none;color:var(--cream)}
+.lbrand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.lbrand .bm{width:16px;height:37px;color:var(--sage)}
+.lbrand .bw{width:160px;height:17px;color:var(--cream)}
 .brand span:last-child{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;color:var(--sage);margin-left:auto}
 .nav a{display:flex;align-items:center;gap:10px;padding:9px 10px;border-radius:8px;text-decoration:none;color:#d8ddd4;font-weight:500;transition:background .2s var(--ease),color .2s}
 .nav a:hover{background:rgba(241,237,230,.07);color:var(--cream)}

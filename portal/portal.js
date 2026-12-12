@@ -104,6 +104,7 @@ function meters(m, plan) {
   ];
   return `<div class="meters">${out.join('')}</div><div class="legend" style="margin-top:12px"><span><i style="background:var(--forest)"></i>Delivered</span><span><i style="background:var(--sage-soft)"></i>Planned</span></div>`;
 }
+const watchLabel = (kind) => /photo|carousel|graphic/i.test(kind || '') ? 'View & download' : 'Watch & download';
 const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
 
 /* ---------- home ---------- */
@@ -151,7 +152,7 @@ function reviewSheet(w) {
   if (!w) return;
   sheet(`<p class="mono muted" style="margin:0 0 6px">${esc(w.kind)}</p><h2>${esc(w.title)}</h2>
     <p class="muted" style="margin:6px 0 16px">${w.due ? `Please review by ${fmtLong(w.due)}. ` : ''}Each piece includes one round of changes${w.rounds ? `, and this one has had ${w.rounds}` : ''}.</p>
-    ${w.review_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.review_url)}" target="_blank" rel="noopener">Watch it</a>` : `<p class="hint">We'll add a link to watch it here.</p>`}
+    ${w.files_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.files_url)}" target="_blank" rel="noopener">${watchLabel(w.kind)}</a>` : w.review_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.review_url)}" target="_blank" rel="noopener">Watch it</a>` : `<p class="hint">We'll add a link to watch it here.</p>`}
     <div id="chg" class="hide"><label for="fb">What would you like changed?</label><textarea id="fb" placeholder="Be as specific as you can. Timestamps help for videos."></textarea></div>
     <div class="err" id="rerr"></div>
     <div class="act" id="a1"><button class="btn ghost" id="ch">Request changes</button><button class="btn" id="ap">Approve</button></div>
@@ -184,7 +185,7 @@ function content() {
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
       ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
         <span>${esc(d.kind)} · ${d.post_date ? (d.stage === 'Posted' ? 'Posted ' : 'Goes live ') + fmtDate(d.post_date) : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
-        ${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : pillFor(d)}</div>`).join('')}</div>`
+        <div class="row" style="gap:8px;justify-content:flex-end">${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${d.files_url && ['Approved', 'Posted'].includes(d.stage) ? `<a class="btn ghost sm" href="${esc(d.files_url)}" target="_blank" rel="noopener">${watchLabel(d.kind)}</a>` : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : d.files_url && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
       ${month === months[0].start && upcomingMonth ? `<p class="hint" style="margin-top:12px">${upcomingMonth} more piece${upcomingMonth > 1 ? 's are' : ' is'} already planned for next month.</p>` : ''}</div>
     <div class="grid" style="align-content:start">

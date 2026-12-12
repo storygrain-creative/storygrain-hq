@@ -184,7 +184,7 @@ async function dashboard(who: any) {
   const [{ data: co }, { data: plan }, { data: items }, { data: shoots }, { data: reqs }, { data: files }, { data: reports }] = await Promise.all([
     admin.from("companies").select("name").eq("id", id).single(),
     admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle(),
-    admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at").eq("company_id", id).eq("client_visible", true),
+    admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_url").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
     admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
@@ -223,7 +223,7 @@ async function dashboard(who: any) {
   }
   upcoming.sort((a, b) => (a.at || a.date).localeCompare(b.at || b.date));
 
-  const waiting = work.filter((d: any) => d.stage === "Client review").map((d: any) => ({ id: d.id, title: d.title, kind: d.kind, due: d.due, review_url: d.review_url, rounds: (d.client_feedback || "").split("\n---\n").filter(Boolean).length }));
+  const waiting = work.filter((d: any) => d.stage === "Client review").map((d: any) => ({ id: d.id, title: d.title, kind: d.kind, due: d.due, review_url: d.review_url, files_url: d.drive_folder_url, rounds: (d.client_feedback || "").split("\n---\n").filter(Boolean).length }));
 
   let agreement = null;
   if (plan?.start_date) {
@@ -246,8 +246,8 @@ async function dashboard(who: any) {
     upcoming,
     waiting,
     work: work.filter((d: any) => !d.date || d.date >= histStart).sort((a: any, b: any) => (b.date || "9999").localeCompare(a.date || "9999"))
-      .map(({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at }: any) =>
-        ({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at })),
+      .map(({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, drive_folder_url }: any) =>
+        ({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, files_url: drive_folder_url })),
     requests: reqs || [],
     files: files || [],
     reports: reports || [],

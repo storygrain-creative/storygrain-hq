@@ -154,8 +154,8 @@ async function boot() {
 function renderLogin(msg = '') {
   $('#app').innerHTML = `
   <div class="login"><form class="box" id="lf">
-    <div style="color:var(--sage)">${MARK}</div>
-    <h1>Storygrain HQ</h1>
+    <div class="lbrand"><svg class="bm" aria-hidden="true"><use href="#sg-mark"></use></svg><svg class="bw" role="img" aria-label="StoryGrain"><use href="#sg-word"></use></svg></div>
+    <h1>HQ</h1>
     <p>Sign in with your HQ login.</p>
     <input type="email" id="le" value="${esc((() => { try { return localStorage.getItem('hqEmail') || ''; } catch { return ''; } })())}" placeholder="Email" aria-label="Email" required autocomplete="username">
     <input type="password" id="lp" placeholder="HQ password" aria-label="Password" autocomplete="current-password" style="margin-top:10px">
@@ -164,6 +164,7 @@ function renderLogin(msg = '') {
     <p class="mono" id="lm" style="margin-top:12px;color:var(--sage)">${esc(msg)}</p>
   </form></div>`;
   const email = () => $('#le').value.trim().toLowerCase();
+  $('#lp').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); $('#lf').requestSubmit(); } };
   $('#lf').onsubmit = async (e) => {
     e.preventDefault();
     if (!MEMBER[email()]) { $('#lm').textContent = 'That email isn\'t on the HQ team.'; return; }
@@ -209,7 +210,7 @@ function shell(active, title, actions = '', onAdd = null) {
   <nav class="tabbar">${TABS.map(([k, l, h]) => `<a href="${h}" class="${k === active || (['tasks','schedule','delivery','mileage','reports','talk'].includes(active) && k === 'home') ? 'on' : ''}">${icon(k)}${l}</a>`).join('')}</nav>
   <div class="shell">
     <aside class="side">
-      <div class="brand"><span style="color:var(--sage);display:flex">${MARK}</span><b>STORYGRAIN</b><span>HQ</span></div>
+      <div class="brand"><svg class="bm" aria-hidden="true"><use href="#sg-mark"></use></svg><svg class="bw" role="img" aria-label="StoryGrain"><use href="#sg-word"></use></svg><span>HQ</span></div>
       <nav class="nav">${NAV.map(([k, l, h]) => `<a href="${h}" class="${k === active ? 'on' : ''}">${icon(k)}${l}<span class="ct" data-ct="${k}"></span></a>`).join('')}</nav>
       <div class="foot">Signed in as ${esc(me())}<br><button id="spw">Set password</button> · <button id="so">Sign out</button></div>
     </aside>
@@ -357,17 +358,38 @@ function bindGo(el) { $$('[data-go]', el).forEach(n => n.onclick = (e) => { if (
 function taskRow(t) {
   const late = t.due && t.due < today() && !t.done;
   const link = t.companies ? `<a href="#/companies/${t.companies.id}">${esc(t.companies.name)}</a>` : t.deals ? `<a href="#/deals/${t.deals.id}">${esc(t.deals.name)}</a>` : t.people ? `<a href="#/people/${t.people.id}">${esc(t.people.name)}</a>` : '<span style="color:var(--error)">No company</span>';
-  return `<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">
-    <input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''} style="margin-top:4px;accent-color:var(--forest)">
-    <span style="flex:1;${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(t.title)}
+  return `<div style="display:flex;gap:10px;align-items:flex-start">
+    <input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''} aria-label="Mark done" style="margin-top:4px;accent-color:var(--forest);width:18px;height:18px;flex:none;cursor:pointer">
+    <span data-open-task="${t.id}" style="flex:1;cursor:pointer;${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(t.title)}
       <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span>
-    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) && t.company_id ? `<a class="btn sm ghost" href="#/delivery/${t.company_id}">Open board</a>` : '') : ''}</label>`;
+    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) && t.company_id ? `<a class="btn sm ghost" href="#/delivery/${t.company_id}">Open board</a>` : '') : ''}</div>`;
 }
 function bindTaskChecks(el) {
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
+  $$('[data-open-task]', el).forEach(sp => sp.onclick = (e) => { if (e.target.closest('a,button')) return; taskModal(sp.dataset.openTask); });
   $$('[data-reply-task]', el).forEach(b => b.onclick = async (e) => { e.preventDefault(); e.stopPropagation();
     const [r] = await q(sb.from('client_requests').select('*').eq('task_id', b.dataset.replyTask));
     if (!r) return toast('That request was removed'); replyRequest(r, route); });
+}
+// Open a task: edit it, jump to its company, reply if it came from the portal. Only the checkbox marks it done.
+async function taskModal(id) {
+  const [t] = await q(sb.from('tasks').select('*, companies(id,name), deals(id,name), people(id,name)').eq('id', id));
+  if (!t) return toast('That task was removed');
+  const [req] = t.created_by === 'Client portal' ? await q(sb.from('client_requests').select('*').eq('task_id', id)) : [];
+  const where = t.companies ? `<a class="link" href="#/companies/${t.companies.id}">${esc(t.companies.name)}</a>` : t.deals ? `<a class="link" href="#/deals/${t.deals.id}">${esc(t.deals.name)}</a>` : t.people ? `<a class="link" href="#/people/${t.people.id}">${esc(t.people.name)}</a>` : '';
+  modal(`<h2>Task</h2><form id="tkf"><label>What</label><textarea id="tk-t" style="min-height:70px" required>${esc(t.title)}</textarea>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Due</label><input class="input" type="date" id="tk-d" value="${t.due || ''}"></div>
+    <div><label>Who</label>${selectHtml('tk-a', ['Eric', 'Austin', 'Both'], t.assignee || '')}</div></div>
+    <p class="muted" style="font-size:13px;margin:12px 0 0">${where ? 'For ' + where + ' · ' : ''}Added ${fmtDateLong(t.created_at.slice(0, 10))}${t.created_by ? ' by ' + esc(t.created_by) : ''}${t.done ? ' · Done' : ''}</p>
+    ${req ? `<div class="note" style="margin-top:10px"><b>${esc(req.subject)}</b>${req.body ? `<div style="white-space:pre-wrap">${esc(req.body)}</div>` : ''}${req.reply ? `<div class="muted" style="margin-top:6px">Our reply: ${esc(req.reply)}</div>` : ''}</div>` : ''}
+    <div class="act"><button type="button" class="btn danger sm" id="tk-del" style="margin-right:auto">Delete</button>
+      ${req && req.status === 'Open' ? '<button type="button" class="btn ghost" id="tk-rep">Reply</button>' : ''}
+      <button type="button" class="btn ghost" id="tk-done">${t.done ? 'Reopen' : 'Mark done'}</button><button class="btn">Save</button></div></form>`, (s) => {
+    $('#tk-del', s).onclick = async () => { if (!confirmBox('Delete this task?')) return; await q(sb.from('tasks').delete().eq('id', id)); s.remove(); toast('Task deleted'); route(); };
+    $('#tk-done', s).onclick = async () => { await q(sb.from('tasks').update({ done: !t.done }).eq('id', id)); s.remove(); toast(t.done ? 'Task reopened' : 'Task done'); route(); };
+    if ($('#tk-rep', s)) $('#tk-rep', s).onclick = () => { s.remove(); replyRequest(req, route); };
+    $('#tkf', s).onsubmit = async (e) => { e.preventDefault(); await q(sb.from('tasks').update({ title: $('#tk-t', s).value.trim(), due: $('#tk-d', s).value || null, assignee: $('#tk-a', s).value || null }).eq('id', id)); s.remove(); toast('Saved'); route(); };
+  });
 }
 // Reply to a question or add-on request from the client portal. The reply shows under it in their portal.
 function replyRequest(r, onDone) {
@@ -1550,7 +1572,7 @@ function bindPortal(v, pt, co, reload) {
       ${!pt.plan ? `<p class="muted" style="font-size:13px">Then add a login for them below. They sign in with their email at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')}.</p>` : ''}
       <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Save</button></div></form>`, (s) => {
       $('#cx', s).onclick = () => s.remove();
-      $('#pl-pkg', s).onchange = (e) => { const d = PLAN_DEFAULTS[e.target.value] || {}; if (!pt.plan) { $('#pl-price', s).value = d.monthly_price ?? ''; $('#pl-hrs', s).value = d.shoot_hours ?? ''; $('#pl-vid', s).value = d.videos_included ?? ''; $('#pl-pho', s).value = d.photos_included ?? ''; } };
+      $('#pl-pkg', s).onchange = (e) => { if (e.target.value === 'Custom') return; const d = PLAN_DEFAULTS[e.target.value] || {}; $('#pl-price', s).value = d.monthly_price ?? ''; $('#pl-hrs', s).value = d.shoot_hours ?? ''; $('#pl-vid', s).value = d.videos_included ?? ''; $('#pl-pho', s).value = d.photos_included ?? ''; toast(e.target.value + ' defaults filled in'); };
       const num = (sel) => $(sel, s).value === '' ? null : Number($(sel, s).value);
       $('#plf', s).onsubmit = async (e) => { e.preventDefault();
         await q(sb.from('client_plans').upsert({ company_id: co.id, package: $('#pl-pkg', s).value, monthly_price: num('#pl-price'), start_date: $('#pl-start', s).value || null, min_months: num('#pl-min') || 3,
@@ -1626,6 +1648,40 @@ function bindPortal(v, pt, co, reload) {
     });
   });
   $$('[data-pt-rep]', v).forEach(el => el.onclick = () => reportForm(pt.reports.find(x => x.id === el.dataset.ptRep)));
+}
+
+/* ---------- deliverable files in Google Drive ---------- */
+async function driveApi(body) {
+  const r = await fetch(SUPABASE_URL + '/functions/v1/drive', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Drive error'); return j;
+}
+const fsize = (b) => !b ? '' : b > 1e9 ? (b / 1e9).toFixed(1) + ' GB' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
+async function deliverableFiles(s, d) {
+  const box = $('#dv-files', s), folder = $('#dv-folder', s);
+  const show = async () => {
+    try {
+      const j = await driveApi({ action: 'list', deliverable_id: d.id });
+      if (j.folder_url) { folder.href = j.folder_url; folder.style.display = ''; }
+      box.innerHTML = j.files.length ? j.files.map(f => `<div style="display:flex;gap:8px;align-items:center;padding:3px 0"><a class="link" href="${esc(f.webViewLink)}" target="_blank" rel="noopener" style="overflow-wrap:anywhere">${esc(f.name)}</a><span class="muted" style="font-size:12px;white-space:nowrap">${fsize(Number(f.size))}</span><button type="button" class="link" data-rmf="${f.id}" style="font-size:12px;margin-left:auto;color:var(--muted)">Remove</button></div>`).join('') : 'No files yet.';
+      $$('[data-rmf]', box).forEach(b => b.onclick = async () => { if (!confirmBox('Move this file to the Drive trash?')) return; await driveApi({ action: 'remove', deliverable_id: d.id, file_id: b.dataset.rmf }); show(); });
+    } catch (e) { box.textContent = e.message; }
+  };
+  show();
+  $('#dv-up', s).onchange = async (e) => {
+    const files = [...e.target.files]; e.target.value = '';
+    for (const f of files) {
+      const row = document.createElement('div'); row.style.cssText = 'font-size:13px;padding:3px 0';
+      row.innerHTML = `${esc(f.name)} <span class="muted">${fsize(f.size)} · <span class="pct">starting</span></span>`; box.prepend(row);
+      try {
+        const j = await driveApi({ action: 'upload_session', deliverable_id: d.id, name: f.name, mime: f.type || 'application/octet-stream', size: f.size, origin: location.origin });
+        await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('PUT', j.upload_url); x.setRequestHeader('content-type', f.type || 'application/octet-stream');
+          x.upload.onprogress = (ev) => { if (ev.lengthComputable) $('.pct', row).textContent = Math.round(ev.loaded / ev.total * 100) + '%'; };
+          x.onload = () => x.status < 300 ? res() : rej(new Error('Upload failed (' + x.status + ')')); x.onerror = () => rej(new Error('Upload failed. Check your connection.')); x.send(f); });
+        $('.pct', row).textContent = 'uploaded';
+      } catch (err) { $('.pct', row).textContent = err.message; $('.pct', row).style.color = 'var(--error)'; }
+    }
+    show();
+  };
 }
 
 /* ---------- client delivery ---------- */
@@ -1710,10 +1766,16 @@ async function deliverableForm(d = {}, clients, onDone) {
     <label>Notes</label><textarea id="dv-notes" style="min-height:80px">${esc(d.notes || '')}</textarea>
     ${editing && d.client_decision ? `<p class="muted" style="font-size:13px;margin:10px 0 0">Client ${d.client_decision === 'Approved' ? 'approved this' : 'asked for changes'}${d.client_reviewed_at ? ' on ' + fmtDate(d.client_reviewed_at.slice(0, 10)) : ''} in their portal.</p>` : ''}
     ${editing && d.client_feedback ? `<label>Client feedback</label><div class="note md" style="margin:0">${md(d.client_feedback)}</div>` : ''}
+    <label>Files</label>${editing ? `<div class="dvfiles"><div id="dv-files" class="muted" style="font-size:13px">Loading files…</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label class="btn sm ghost" style="margin:0;cursor:pointer"><input type="file" id="dv-up" multiple hidden>Upload to Google Drive</label>
+      <a class="link" id="dv-folder" target="_blank" rel="noopener" style="font-size:13px;${d.drive_folder_url ? '' : 'display:none'}" href="${esc(d.drive_folder_url || '#')}">Open folder</a></div>
+      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Saved to Storygrain Clients / ${esc(clients?.find(c => c.id === d.company_id)?.name || 'client')} / ${esc(d.title)} in Drive. The client gets Watch & download in their portal once it's in Client review.</p></div>`
+      : '<p class="muted" style="font-size:13px;margin:0">Add the deliverable first, then open it to upload files.</p>'}
     <label>Posted link</label><input class="input" id="dv-url" value="${esc(d.posted_url || '')}" placeholder="Once it's live">
     <label class="chk" style="font-weight:400"><input type="checkbox" id="dv-vis" ${d.client_visible === false ? '' : 'checked'}> Client can see this in their portal</label>
     <div class="act">${editing ? '<button type="button" class="btn danger sm" id="dv-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">${editing ? 'Save' : 'Add'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
+    if (editing) deliverableFiles(s, d);
     if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); s.remove(); onDone?.(); };
     $('#dvf', s).onsubmit = async (e) => {
       e.preventDefault();

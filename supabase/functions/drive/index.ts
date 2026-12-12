@@ -1,0 +1,115 @@
+// Deliverable files in Google Drive (hello@ account), for the team in HQ.
+// Files go to Drive: "Storygrain Clients" / <company> / <deliverable title>.
+// Each deliverable folder is "anyone with the link can view" so the client can watch and download it
+// from their portal without a Google login. HQ only sees files and folders it created (drive.file scope).
+//
+// POST {action:'upload_session', deliverable_id, name, mime, size, origin} -> {upload_url, folder_url}
+// POST {action:'list', deliverable_id}                                      -> {files, folder_url}
+// POST {action:'remove', deliverable_id, file_id}
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const API = "https://www.googleapis.com/drive/v3/files";
+const ROOT = "Storygrain Clients";
+const ORIGINS = ["https://hq.storygrain.co", "https://storygrain-creative.github.io", "https://storygrain-hq.netlify.app"];
+const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "authorization, x-client-info, apikey, content-type", "access-control-allow-methods": "POST,OPTIONS" };
+const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { ...cors, "content-type": "application/json" } });
+class Oops extends Error { constructor(m: string, public status = 400) { super(m); } }
+const secret = async (k: string) => (await admin.from("app_secrets").select("value").eq("key", k).maybeSingle()).data?.value as string | undefined;
+
+async function token() {
+  const scopes = (await secret("google_scopes")) || "";
+  if (!scopes.includes("drive.file")) throw new Oops("Google Drive isn't connected. Reconnect Google in HQ.");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: Deno.env.get("GOOGLE_CLIENT_ID")!, client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET")!, refresh_token: (await secret("gmail_refresh_token"))!, grant_type: "refresh_token" }) }).then((r) => r.json());
+  if (!r.access_token) throw new Error("Google token refresh failed");
+  return r.access_token as string;
+}
+async function drive(tok: string, url: string, init: RequestInit = {}) {
+  const r = await fetch(url, { ...init, headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", ...(init.headers || {}) } });
+  if (r.status === 204) return {};
+  const j = await r.json();
+  if (!r.ok) throw new Error("Drive: " + (j.error?.message || r.status));
+  return j;
+}
+const clean = (s: string) => String(s || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled";
+
+async function alive(tok: string, id?: string | null) {
+  if (!id) return false;
+  const f = await drive(tok, `${API}/${id}?fields=id,trashed`).catch(() => null);
+  return !!f && !f.trashed;
+}
+async function folder(tok: string, name: string, parent?: string) {
+  const f = await drive(tok, `${API}?fields=id,webViewLink`, { method: "POST", body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", ...(parent ? { parents: [parent] } : {}) }) });
+  return f as { id: string; webViewLink: string };
+}
+
+// Makes sure the deliverable has its folder, creating the client and root folders as needed.
+async function ensureFolder(tok: string, d: any) {
+  if (await alive(tok, d.drive_folder_id)) return { id: d.drive_folder_id, url: d.drive_folder_url };
+  let root = await secret("drive_clients_folder");
+  if (!(await alive(tok, root))) {
+    root = (await folder(tok, ROOT)).id;
+    await admin.from("app_secrets").upsert({ key: "drive_clients_folder", value: root, updated_at: new Date().toISOString() });
+  }
+  const { data: co } = await admin.from("companies").select("id,name,drive_folder_id").eq("id", d.company_id).single();
+  let coFolder = co.drive_folder_id;
+  if (!(await alive(tok, coFolder))) {
+    coFolder = (await folder(tok, clean(co.name), root)).id;
+    await admin.from("companies").update({ drive_folder_id: coFolder }).eq("id", co.id);
+  }
+  const f = await folder(tok, clean(d.title), coFolder);
+  await drive(tok, `${API}/${f.id}/permissions`, { method: "POST", body: JSON.stringify({ role: "reader", type: "anyone", allowFileDiscovery: false }) });
+  await admin.from("deliverables").update({ drive_folder_id: f.id, drive_folder_url: f.webViewLink }).eq("id", d.id);
+  return { id: f.id, url: f.webViewLink };
+}
+
+async function teamMember(req: Request) {
+  const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
+  const { data } = await admin.auth.getUser(tok);
+  const email = (data?.user?.email || "").toLowerCase();
+  const { data: m } = email ? await admin.from("team_members").select("name").eq("email", email).maybeSingle() : { data: null };
+  if (!m) throw new Oops("Team only.", 403);
+  return m.name as string;
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response(null, { headers: cors });
+  try {
+    await teamMember(req);
+    const b = await req.json().catch(() => ({}));
+    const { data: d } = await admin.from("deliverables").select("id,title,company_id,drive_folder_id,drive_folder_url").eq("id", b.deliverable_id).maybeSingle();
+    if (!d) throw new Oops("That deliverable wasn't found.", 404);
+    const tok = await token();
+
+    if (b.action === "upload_session") {
+      const origin = ORIGINS.find((o) => o === b.origin) || ORIGINS[0];
+      const f = await ensureFolder(tok, d);
+      const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,webViewLink,thumbnailLink", {
+        method: "POST",
+        headers: { authorization: `Bearer ${tok}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": String(b.mime || "application/octet-stream"), ...(b.size ? { "x-upload-content-length": String(b.size) } : {}), origin },
+        body: JSON.stringify({ name: String(b.name || "file").slice(0, 200), parents: [f.id] }),
+      });
+      const url = r.headers.get("location");
+      if (!r.ok || !url) throw new Error("Drive upload: " + (await r.text()).slice(0, 200));
+      return json({ upload_url: url, folder_url: f.url });
+    }
+    if (b.action === "list") {
+      if (!(await alive(tok, d.drive_folder_id))) return json({ files: [], folder_url: null });
+      const q = encodeURIComponent(`'${d.drive_folder_id}' in parents and trashed = false`);
+      const { files = [] } = await drive(tok, `${API}?q=${q}&fields=files(id,name,size,mimeType,webViewLink,thumbnailLink,createdTime)&orderBy=createdTime&pageSize=500`);
+      return json({ files, folder_url: d.drive_folder_url });
+    }
+    if (b.action === "remove") {
+      const { parents = [] } = await drive(tok, `${API}/${b.file_id}?fields=parents`);
+      if (!parents.includes(d.drive_folder_id)) throw new Oops("That file isn't in this deliverable.", 403);
+      await drive(tok, `${API}/${b.file_id}`, { method: "PATCH", body: JSON.stringify({ trashed: true }) });
+      return json({ ok: true });
+    }
+    throw new Oops("Unknown action.");
+  } catch (err) {
+    if (err instanceof Oops) return json({ error: err.message }, err.status);
+    console.error(err);
+    return json({ error: String(err).slice(0, 200) }, 500);
+  }
+});
