@@ -147,7 +147,7 @@ async function billingSetup(who: any, b: any) {
   const standard = PRICE[plan.package] && Number(plan.monthly_price) === listPrice;
   const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
   const item = standard ? { price: PRICE[plan.package] } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
-  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId } };
+  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"] } };
   if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
   const sub = await stripe("POST", "subscriptions", params);
   await admin.from("client_plans").update({ stripe_subscription_id: sub.id, updated_at: new Date().toISOString(), updated_by: who.name }).eq("company_id", who.companyId);
@@ -195,6 +195,48 @@ async function clientFolder(tok: string, companyId: string, kind: string) {
 async function driveReady() {
   const { data } = await admin.from("app_secrets").select("value").eq("key", "google_scopes").maybeSingle();
   return /auth\/drive(\s|$)/.test(data?.value || "");
+}
+
+// Team only: change the package price, cancel at period end, resume, or bill an add-on.
+async function billingManage(who: any, b: any) {
+  if (!who.team) throw new Oops("Team only.", 403);
+  const { data: plan } = await admin.from("client_plans").select("*").eq("company_id", who.companyId).maybeSingle();
+  if (!plan?.stripe_customer_id) throw new Oops("Start billing for this client first.");
+  if (b.op === "summary") return { billing: await billing(plan), subscription: plan.stripe_subscription_id };
+  if (b.op === "addon") {
+    const amount = Math.round(Number(b.amount) * 100), desc = clean(b.description, 200);
+    if (!(amount > 0) || !desc) throw new Oops("Add a description and an amount.");
+    await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
+    if (b.when === "now") {
+      const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["card", "us_bank_account"] } });
+      await stripe("POST", `invoices/${inv.id}/finalize`, {});
+      await stripe("POST", `invoices/${inv.id}/send`, {}).catch(() => null);
+      return { ok: true, message: "Invoice sent. It's in their portal with a Pay button." };
+    }
+    return { ok: true, message: "Added. It'll be on their next monthly invoice." };
+  }
+  if (!plan.stripe_subscription_id) throw new Oops("There's no subscription for this client yet.");
+  const sub = await stripe("GET", `subscriptions/${plan.stripe_subscription_id}`);
+  if (b.op === "sync_price") {
+    const listPrice = { Starter: 2000, Standard: 3500, Full: 6000 }[plan.package as string];
+    const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
+    const item = PRICE[plan.package] && Number(plan.monthly_price) === listPrice ? { id: sub.items.data[0].id, price: PRICE[plan.package] }
+      : { id: sub.items.data[0].id, price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
+    await stripe("POST", `subscriptions/${sub.id}`, { items: [item], proration_behavior: "none" });
+    return { ok: true, message: `Stripe updated. ${plan.package} at $${Number(plan.monthly_price).toLocaleString()} starts with their next bill.` };
+  }
+  if (b.op === "cancel") {
+    await stripe("POST", `subscriptions/${sub.id}`, { cancel_at_period_end: true });
+    const end = sub.items?.data?.[0]?.current_period_end;
+    await admin.from("client_plans").update({ status: "Ending", end_date: end ? new Date(end * 1000).toISOString().slice(0, 10) : null, updated_at: new Date().toISOString(), updated_by: who.name }).eq("company_id", who.companyId);
+    return { ok: true, message: "Billing stops after the current period." };
+  }
+  if (b.op === "resume") {
+    await stripe("POST", `subscriptions/${sub.id}`, { cancel_at_period_end: false });
+    await admin.from("client_plans").update({ status: "Active", end_date: null, updated_at: new Date().toISOString(), updated_by: who.name }).eq("company_id", who.companyId);
+    return { ok: true, message: "Billing continues as normal." };
+  }
+  throw new Oops("Unknown billing action.");
 }
 
 /* ---------- who's asking ---------- */
@@ -435,6 +477,7 @@ Deno.serve(async (req) => {
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
+    if (b.action === "billing_manage") return json(await billingManage(who, b));
     if (b.action === "seen") {
       if (!who.team && ["content", "requests"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
       return json({ ok: true });

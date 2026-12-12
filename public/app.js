@@ -402,8 +402,9 @@ function replyRequest(r, onDone, noDeliverable) {
   if (r.kind === 'Revision' && r.deliverable_id && !noDeliverable && r.status === 'Open') return openRevision(r, onDone);
   modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(KIND_LABEL[r.kind] || r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
     <form id="rqf"><label>Your reply (they see it under their request in the portal)</label><textarea id="rq-r" style="min-height:110px" required>${esc(r.reply || '')}</textarea>
-    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
+    <div class="act">${r.kind === 'Add-on' ? '<button type="button" class="btn ghost" id="rq-bill" style="margin-right:auto">Bill this add-on</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
+    if ($('#rq-bill', s)) $('#rq-bill', s).onclick = () => { billAddon({ id: r.company_id }, { description: r.addon || r.subject, amount: ({ 'Extra short-form video edit': 150, 'Long-form video edit (2 to 5 min)': 750, 'Extra on-location shoot time': 200 })[r.addon] || '' }); };
     if ($('#rq-open', s)) $('#rq-open', s).onclick = async () => { await q(sb.from('client_requests').update({ status: 'Open', done_at: null }).eq('id', r.id)); if (r.task_id) await q(sb.from('tasks').update({ done: false }).eq('id', r.task_id)); s.remove(); onDone?.(); };
     $('#rqf', s).onsubmit = async (e) => { e.preventDefault();
       await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim(), status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
@@ -1544,7 +1545,7 @@ function portalCard(pt, isClient) {
     <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><a class="btn sm" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a><button class="btn sm ghost" id="pt-plan">Edit plan</button><button class="btn sm ghost" id="pt-shoot">+ Shoot</button><button class="btn sm ghost" id="pt-report">+ Report</button>${pl.stripe_subscription_id ? '' : '<button class="btn sm ghost" id="pt-bill">Start billing</button>'}</div>
     <dl class="kv">
       <dt>Status</dt><dd>${esc(pl.status)}${pl.end_date ? ' · ends ' + fmtDate(pl.end_date) : ''}</dd>
-      <dt>Billing</dt><dd>${pl.stripe_subscription_id ? `Monthly in Stripe <span class="muted" style="font-size:12px">${esc(pl.stripe_subscription_id)}</span>` : '<span class="muted">Not set up</span>'}</dd>
+      <dt>Billing</dt><dd>${pl.stripe_customer_id ? `<div id="pt-billing" class="muted" style="font-size:13px">Loading from Stripe…</div>` : '<span class="muted">Not set up</span>'}</dd>
       <dt>Started</dt><dd>${pl.start_date ? fmtDate(pl.start_date) + (minEnd ? ` · minimum through ${fmtDate(new Date(minEnd).toISOString().slice(0, 10))}` : '') : '<span class="muted">Not set</span>'}</dd>
       <dt>Each month</dt><dd>${[pl.shoot_hours ? pl.shoot_hours + ' hr shoot' : null, pl.videos_included ? pl.videos_included + ' videos' : 'videos per plan', pl.photos_included ? pl.photos_included + ' photos' : 'full photo library'].filter(Boolean).join(' · ')}</dd>
       <dt>Logins</dt><dd>${pt.users.map(u => `<div style="margin-bottom:6px"><div style="overflow-wrap:anywhere">${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}</div><div class="muted" style="font-size:12px">${u.last_seen_at ? 'Seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'Never signed in'} · <button class="link" data-pt-user="${u.id}" style="font-size:12px">${u.active ? 'Turn off' : 'Turn on'}</button></div></div>`).join('') || '<span class="muted">None yet</span>'}
@@ -1585,7 +1586,11 @@ function bindPortal(v, pt, co, reload) {
       $('#plf', s).onsubmit = async (e) => { e.preventDefault();
         await q(sb.from('client_plans').upsert({ company_id: co.id, package: $('#pl-pkg', s).value, monthly_price: num('#pl-price'), start_date: $('#pl-start', s).value || null, min_months: num('#pl-min') || 3,
           shoot_hours: num('#pl-hrs'), videos_included: num('#pl-vid'), photos_included: num('#pl-pho'), status: $('#pl-status', s).value, end_date: $('#pl-end', s).value || null, is_test: $('#pl-test', s).checked, updated_at: new Date().toISOString(), updated_by: who }));
-        s.remove(); toast('Saved'); reload(); };
+        s.remove(); toast('Saved');
+        const priced = pt.plan?.stripe_subscription_id && (pt.plan.package !== $('#pl-pkg', s).value || Number(pt.plan.monthly_price) !== num('#pl-price'));
+        if (priced && confirmBox('Update their Stripe subscription to the new package and price? It starts with their next bill, no partial charges.')) {
+          try { const r = await portalApi({ action: 'billing_manage', as: co.id, op: 'sync_price' }); toast(r.message); } catch (err) { toast(err.message); } }
+        reload(); };
     });
   };
   const b = (sel, fn) => { const el = $(sel, v); if (el) el.onclick = fn; };
@@ -1643,6 +1648,24 @@ function bindPortal(v, pt, co, reload) {
     });
   };
   b('#pt-report', () => reportForm());
+  // live billing status from Stripe
+  const bbox = $('#pt-billing', v);
+  if (bbox) portalApi({ action: 'billing_manage', as: co.id, op: 'summary' }).then((j) => {
+    const bl = j.billing || {}; const open = (bl.invoices || []).filter(i => i.status === 'open');
+    const money = (n) => '$' + Number(n).toLocaleString();
+    bbox.classList.remove('muted');
+    bbox.innerHTML = `<div>${bl.status ? `<span class="pill ${bl.status === 'active' ? '' : 'dark'}">${esc(bl.status === 'active' ? 'Active' : bl.status)}</span> ` : ''}${bl.test ? '<span class="pill">Test mode</span>' : ''}</div>
+      ${bl.next_bill ? `<div style="margin-top:4px">Next bill ${fmtDate(bl.next_bill)}${bl.next_amount != null ? ' · ' + money(bl.next_amount) : ''}</div>` : pt.plan.status === 'Ending' ? `<div style="margin-top:4px">Ends ${pt.plan.end_date ? fmtDate(pt.plan.end_date) : 'after this period'}</div>` : ''}
+      ${open.length ? `<div style="margin-top:4px;color:var(--error)">${open.length} unpaid · ${money(open.reduce((n, i) => n + i.amount_due, 0))}</div>` : (bl.invoices || []).length ? '<div style="margin-top:4px">All paid</div>' : ''}
+      ${(bl.invoices || []).slice(0, 4).map(i => `<div style="font-size:12.5px"><a class="link" href="${esc(i.view_url)}" target="_blank" rel="noopener">${money(i.total)} · ${fmtDate(i.created)}</a> <span class="muted">${esc(i.status)}</span></div>`).join('')}
+      <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:6px;font-size:12.5px"><button class="link" id="pt-addon">Bill an add-on</button>
+        ${j.subscription ? (pt.plan.status === 'Ending' ? '<button class="link" id="pt-resume">Keep billing</button>' : '<button class="link" id="pt-cancel">Stop after this period</button>') : ''}
+        <a class="link" href="https://dashboard.stripe.com/${bl.test ? 'test/' : ''}customers/${esc(pt.plan.stripe_customer_id)}" target="_blank" rel="noopener">Open in Stripe</a></div>`;
+    const act = async (op, confirmMsg) => { if (confirmMsg && !confirmBox(confirmMsg)) return; try { const r = await portalApi({ action: 'billing_manage', as: co.id, op }); toast(r.message); reload(); } catch (e) { toast(e.message); } };
+    if ($('#pt-cancel', bbox)) $('#pt-cancel', bbox).onclick = () => act('cancel', 'Stop billing after the current period? They keep access until then.');
+    if ($('#pt-resume', bbox)) $('#pt-resume', bbox).onclick = () => act('resume');
+    $('#pt-addon', bbox).onclick = () => billAddon(co, {}, reload);
+  }).catch((e) => { bbox.textContent = e.message; });
   b('#pt-bill', () => {
     const pl = pt.plan;
     modal(`<h2>Start billing</h2><p class="muted" style="font-size:13.5px">Creates ${esc(co.name)} in Stripe with a monthly ${esc(pl.package)} subscription at $${Number(pl.monthly_price || 0).toLocaleString()}. Invoices are due in 7 days and they pay from their portal. Stripe is in test mode until the LLC is set up, so no real money moves.</p>
@@ -1656,6 +1679,19 @@ function bindPortal(v, pt, co, reload) {
     });
   });
   $$('[data-pt-rep]', v).forEach(el => el.onclick = () => reportForm(pt.reports.find(x => x.id === el.dataset.ptRep)));
+}
+
+// Bill a one-off add-on: added to their next monthly invoice, or invoiced now.
+function billAddon(co, pre = {}, onDone) {
+  modal(`<h2>Bill an add-on</h2><form id="baf"><label>What it's for (on the invoice)</label><input class="input" id="ba-d" required value="${esc(pre.description || '')}" placeholder="Extra short-form video edit">
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px"><div><label>Amount ($)</label><input class="input" id="ba-a" type="number" step="0.01" min="1" required value="${pre.amount || ''}"></div>
+    <div><label>When</label>${selectHtml('ba-w', ['On their next monthly invoice', 'Send an invoice now'], 'On their next monthly invoice', false)}</div></div>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Bill it</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#baf', s).onsubmit = async (e) => { e.preventDefault(); const btn = $('button.btn:not(.ghost)', s); btn.disabled = true;
+      try { const r = await portalApi({ action: 'billing_manage', as: co.id, op: 'addon', description: $('#ba-d', s).value.trim(), amount: $('#ba-a', s).value, when: $('#ba-w', s).value.startsWith('Send') ? 'now' : 'next' }); s.remove(); toast(r.message); onDone?.(); }
+      catch (err) { toast(err.message); btn.disabled = false; } };
+  });
 }
 
 /* ---------- deliverable files in Google Drive ---------- */
