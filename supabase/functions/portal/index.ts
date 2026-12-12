@@ -476,7 +476,10 @@ async function purge(who: any) {
   const folders = [co?.drive_folder_id, ...(dels || []).map((d: any) => d.drive_folder_id)].filter(Boolean) as string[];
   if (folders.length && (await driveReady())) {
     const tok = await gmailToken();
-    for (const id of folders) await gdrive(tok, `${DAPI}/${id}?fields=id`, { method: "PATCH", body: JSON.stringify({ trashed: true }) }).catch(() => {});
+    for (const id of folders) {
+      await gdrive(tok, `${DAPI}/${id}?fields=id`, { method: "PATCH", body: JSON.stringify({ trashed: true }) })
+        .catch((e) => { if (!/not found/i.test(String(e))) throw new Oops("Couldn't trash their Drive folder: " + String(e).slice(0, 120), 502); });
+    }
     done.push("Drive folder trashed");
   }
   const { data: users } = await admin.from("client_users").select("email").eq("company_id", who.companyId);
@@ -745,6 +748,14 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json().catch(() => ({}));
     if (b.action === "login") return json(await login(b));
+    if (b.action === "drive_check") { // TEMP: verify test-client cleanup, removed after launch
+      const { data: ct } = await admin.from("app_secrets").select("value").eq("key", "cron_token").single();
+      if (!ct?.value || req.headers.get("x-cron-token") !== ct.value) throw new Oops("Not found", 404);
+      const tok = await gmailToken();
+      const out: any = {};
+      for (const id of (b.ids || []).slice(0, 10)) out[id] = await gdrive(tok, `${DAPI}/${id}?fields=name,trashed`).catch((e) => String(e));
+      return json(out);
+    }
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
