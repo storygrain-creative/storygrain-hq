@@ -153,6 +153,7 @@ function home() {
 /* ---------- media library ---------- */
 // Their Drive folder, shown inside the portal. Thumbnails and previews come straight from Drive (the folder is shared by link).
 let mediaData = null, mediaFilter = 'all';
+const picked = new Set();
 const thumb = (id, w = 480) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
 const dlUrl = (id) => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
 const kindOf = (f) => f.mime.startsWith('image/') ? 'image' : f.mime.startsWith('video/') ? 'video' : f.mime === 'application/pdf' ? 'pdf' : f.mime.startsWith('audio/') ? 'audio' : 'file';
@@ -186,27 +187,106 @@ function drawMedia() {
   <div class="months">${[['all', 'All', secs.reduce((n, x) => n + count(x), 0)], ...secs.map((x) => [x.key, x.name, count(x)])].map(([k, l, n]) => `<button data-f="${esc(k)}" class="${mediaFilter === k ? 'on' : ''}">${esc(l)} <span class="mcount">${n}</span></button>`).join('')}</div>
   ${shown.map((sec) => sec.albums.map((a) => `<section class="card album">
     <h2><span>${esc(a.name)}</span><span class="mono">${mediaFilter === 'all' ? esc(sec.name) + ' · ' : ''}${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
+    <button class="linkbtn selall" data-all="${a.id}"></button>
     <div class="mgrid">${a.files.map((f, i) => tile(f, a.id, i)).join('')}</div>
     ${a.files.length > ALBUM_SHOW ? `<button class="linkbtn" data-more="${a.id}">Show all ${a.files.length}</button>` : ''}
   </section>`).join('')).join('')}
-  <p class="hint" style="text-align:center;margin:18px 0 0">Prefer Google Drive? <a href="${esc(mediaData.folder_url)}" target="_blank" rel="noopener">Open the whole folder there</a>.</p>`;
+  <div class="pickbar hide" id="pickbar" role="region" aria-label="Selected files"><span id="pk-n"></span><button class="linkbtn" id="pk-clear">Clear</button><button class="btn sm" id="pk-go">Download</button></div>
+  <p class="hint" style="text-align:center;margin:18px 0 90px">Prefer Google Drive? <a href="${esc(mediaData.folder_url)}" target="_blank" rel="noopener">Open the whole folder there</a>.</p>`;
   $$('[data-f]', v).forEach((b) => b.onclick = () => { mediaFilter = b.dataset.f; drawMedia(); });
-  $('#mrf', v).onclick = () => { mediaData = null; mediaView(); };
+  $('#mrf', v).onclick = () => { mediaData = null; picked.clear(); saveReady = null; mediaView(); };
   $$('[data-more]', v).forEach((b) => b.onclick = () => {
     const tiles = $$('.mtile', b.closest('.album')), open = b.dataset.open === '1';
     tiles.forEach((t, i) => t.classList.toggle('hide', open && i >= ALBUM_SHOW));
     b.dataset.open = open ? '0' : '1'; b.textContent = open ? `Show all ${tiles.length}` : 'Show less';
   });
-  $$('.mtile', v).forEach((t) => t.onclick = () => viewer(t.dataset.a, Number(t.dataset.i)));
+  $$('.mtile', v).forEach((t) => {
+    const f = albumOf(t.dataset.a).files[Number(t.dataset.i)];
+    $('.sel', t).onclick = (e) => { e.stopPropagation(); togglePick(f.id); };
+    $$('.openart, .nm', t).forEach((el) => el.onclick = () => picked.size ? togglePick(f.id) : viewer(t.dataset.a, Number(t.dataset.i)));
+  });
+  $$('[data-all]', v).forEach((b) => b.onclick = () => {
+    const ids = albumOf(b.dataset.all).files.map((f) => f.id), all = ids.every((id) => picked.has(id));
+    ids.forEach((id) => all ? picked.delete(id) : picked.add(id)); syncPicks();
+  });
+  $('#pk-clear', v).onclick = () => { picked.clear(); syncPicks(); };
+  $('#pk-go', v).onclick = () => savePicked();
+  syncPicks();
+}
+const albumOf = (id) => mediaData.sections.flatMap((x) => x.albums).find((a) => a.id === id);
+const fileById = (id) => mediaData.sections.flatMap((x) => x.albums.flatMap((a) => a.files)).find((f) => f.id === id);
+function togglePick(id) { picked.has(id) ? picked.delete(id) : picked.add(id); syncPicks(); }
+function syncPicks(label) {
+  const v = $('#v'); if (!v) return;
+  [...picked].forEach((id) => { if (!fileById(id)) picked.delete(id); });
+  $$('.mtile', v).forEach((t) => {
+    const f = albumOf(t.dataset.a).files[Number(t.dataset.i)], on = picked.has(f.id);
+    t.classList.toggle('picked', on); $('.sel', t).setAttribute('aria-checked', on ? 'true' : 'false');
+  });
+  v.classList.toggle('picking', picked.size > 0);
+  $$('[data-all]', v).forEach((b) => { const ids = albumOf(b.dataset.all).files.map((f) => f.id); b.textContent = ids.every((id) => picked.has(id)) ? 'Clear selection' : 'Select all'; });
+  const bar = $('#pickbar', v); if (!bar) return;
+  bar.classList.toggle('hide', !picked.size);
+  $('#pk-n', v).textContent = label || `${picked.size} selected`;
+  const go = $('#pk-go', v); if (!saveReady) { go.textContent = `Download ${picked.size}`; go.disabled = false; }
+}
+
+// Saving several at once: a phone gets the share sheet (Save to Photos); a computer gets one zip.
+let saveReady = null;
+const phoneShare = () => !!navigator.canShare && matchMedia('(pointer:coarse)').matches;
+async function savePicked() {
+  const go = $('#pk-go');
+  if (saveReady) { // second tap on a phone: the share sheet needs a fresh tap
+    try { await navigator.share({ files: saveReady }); picked.clear(); }
+    catch (e) { if (e.name !== 'AbortError') toast("Couldn't open the share sheet. Try fewer files."); }
+    saveReady = null; syncPicks(); return;
+  }
+  const files = [...picked].map(fileById).filter(Boolean);
+  const total = files.reduce((n, f) => n + (f.size || 0), 0);
+  if (total > (phoneShare() ? 1.5e9 : 4e9)) { toast(`That's ${fmtSize(total)}. Pick fewer, or use Open the whole folder in Drive.`); return; }
+  go.disabled = true;
+  const got = [], failed = [];
+  let done = 0;
+  const one = async (f) => {
+    try {
+      const headers = { 'content-type': 'application/json', apikey: SUPABASE_KEY, authorization: 'Bearer ' + session.access_token };
+      const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action: 'media_file', id: f.id, as: AS || undefined }) });
+      if (!r.ok) throw new Error();
+      got.push(new File([await r.blob()], f.name, { type: f.mime }));
+    } catch { failed.push(f.name); }
+    done++; syncPicks(`Getting ${done} of ${files.length}…`);
+  };
+  syncPicks(`Getting 0 of ${files.length}…`);
+  const queue = [...files];
+  await Promise.all([0, 1, 2].map(async () => { while (queue.length) await one(queue.shift()); }));
+  if (!got.length) { toast("Couldn't download those. Try again."); go.disabled = false; syncPicks(); return; }
+  if (failed.length) toast(`${failed.length} ${failed.length === 1 ? "file" : "files"} didn't come through: ${failed.slice(0, 2).join(', ')}${failed.length > 2 ? '…' : ''}`);
+  if (phoneShare() && navigator.canShare({ files: got })) {
+    saveReady = got; go.disabled = false; go.textContent = `Save ${got.length} ${got.length === 1 ? 'file' : 'files'}`;
+    syncPicks('Ready. Tap Save, then Save to Photos.'); return;
+  }
+  let blob = got[0], name = got[0].name;
+  if (got.length > 1) {
+    syncPicks('Zipping…');
+    if (!window.JSZip) await new Promise((ok, no) => { const sc = document.createElement('script'); sc.src = 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js'; sc.onload = ok; sc.onerror = no; document.head.appendChild(sc); });
+    const zip = new JSZip(), seen = {};
+    got.forEach((f) => { let n = f.name; if (seen[n]) { const i = n.lastIndexOf('.'); n = i > 0 ? `${n.slice(0, i)} (${seen[f.name]})${n.slice(i)}` : `${n} (${seen[f.name]})`; } seen[f.name] = (seen[f.name] || 0) + 1; zip.file(n, f); });
+    blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
+    name = `${data.company.name} media.zip`.replace(/[\/:*?"<>|]+/g, ' ');
+  }
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  picked.clear(); go.disabled = false; syncPicks(); toast('Downloaded');
 }
 function tile(f, albumId, i) {
   const k = kindOf(f), hidden = i >= ALBUM_SHOW ? ' hide' : '';
   const art = k === 'image' || k === 'video' || k === 'pdf'
     ? `<img loading="lazy" src="${thumb(f.id)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ext',textContent:'${extOf(f.name) || 'FILE'}'}))">`
     : `<span class="ext">${esc(extOf(f.name) || 'FILE')}</span>`;
-  return `<button class="mtile${hidden}" data-a="${albumId}" data-i="${i}" aria-label="${esc(f.name)}">
-    <span class="art">${art}${k === 'video' ? `<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>${f.seconds != null ? `<span class="dur">${fmtDur(f.seconds)}</span>` : ''}` : ''}</span>
-    <span class="nm">${esc(f.name)}</span></button>`;
+  return `<div class="mtile${hidden}" data-a="${albumId}" data-i="${i}">
+    <div class="art"><button class="openart" aria-label="Open ${esc(f.name)}">${art}${k === 'video' ? `<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>${f.seconds != null ? `<span class="dur">${fmtDur(f.seconds)}</span>` : ''}` : ''}</button>
+      <button class="sel" role="checkbox" aria-checked="false" aria-label="Select ${esc(f.name)}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div>
+    <button class="nm" tabindex="-1">${esc(f.name)}</button></div>`;
 }
 function viewer(albumId, idx) {
   const album = mediaData.sections.flatMap((x) => x.albums).find((a) => a.id === albumId);

@@ -404,6 +404,27 @@ async function media(who: any) {
   return { sections, folder_url: url };
 }
 
+// Streams one file from their folder so the portal can save several at once (zip on a computer, share sheet on a phone).
+// Only files inside this client's folder are allowed.
+async function mediaFile(who: any, b: any) {
+  const id = clean(b.id, 100);
+  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  if (!id || !co?.drive_folder_id) throw new Oops("That file isn't available.", 404);
+  const tok = await gmailToken();
+  const meta = await gdrive(tok, `${DAPI}/${id}?fields=name,mimeType,size,parents,trashed`).catch(() => null);
+  if (!meta || meta.trashed || meta.mimeType === FOLDER_MIME) throw new Oops("That file isn't available.", 404);
+  let parents: string[] = meta.parents || [], ok = false;
+  for (let depth = 0; depth < 4 && parents.length && !ok; depth++) {
+    if (parents.includes(co.drive_folder_id)) { ok = true; break; }
+    const up = await gdrive(tok, `${DAPI}/${parents[0]}?fields=parents`).catch(() => ({}));
+    parents = up.parents || [];
+  }
+  if (!ok) throw new Oops("That file isn't available.", 404);
+  const r = await fetch(`${DAPI}/${id}?alt=media`, { headers: { authorization: `Bearer ${tok}` } });
+  if (!r.ok || !r.body) throw new Oops("Couldn't get that file. Try again.", 502);
+  return new Response(r.body, { headers: { ...cors, "content-type": meta.mimeType || "application/octet-stream", "x-file-name": encodeURIComponent(meta.name), "access-control-expose-headers": "x-file-name", ...(meta.size ? { "content-length": String(meta.size) } : {}) } });
+}
+
 // Shoot booking links we've shared to their portal that haven't been used yet.
 async function shootLinks(companyId: string) {
   const { data: links } = await admin.from("booking_links").select("id,token,duration_min,expires_at").eq("company_id", companyId).eq("kind", "shoot").eq("show_in_portal", true).gt("expires_at", new Date().toISOString());
@@ -662,6 +683,7 @@ Deno.serve(async (req) => {
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
     if (b.action === "media") return json(await media(who));
+    if (b.action === "media_file") return await mediaFile(who, b);
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
     if (b.action === "billing_manage") return json(await billingManage(who, b));
     if (b.action === "seen") {
