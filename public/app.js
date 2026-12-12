@@ -769,7 +769,7 @@ async function companyPage(id) {
       else await saveDeal({ stage: e.target.value });
       if (['Signed', 'Active Client'].includes(e.target.value) && !portal.plan) { toast('Now set up their plan and client portal'); await reload(); $('#pt-setup')?.click(); return; }
       reload(); };
-    $('#f-package', v).onchange = (e) => saveDeal({ package: e.target.value || null });
+    $('#f-package', v).onchange = async (e) => { await saveDeal({ package: e.target.value || null }); reload(); };
     $('#f-owner', v).onchange = (e) => saveDeal({ brought_in_by: e.target.value || null });
     $('#f-source', v).onchange = (e) => saveDeal({ lead_source: e.target.value || null });
     $('#blink', v).onclick = () => { const pp = p.find(x => x.email) || p[0]; bookingLink(deal.id, pp?.id, pp?.email, co.name); };
