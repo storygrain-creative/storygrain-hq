@@ -16,7 +16,6 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const TEAM = "hello@storygrain.co";
 const TZ = "America/Chicago";
 const REDIRECTS = ["https://client.storygrain.co", "https://storygrain-creative.github.io/storygrain-hq"];
-const MAX_UPLOAD = 50 * 1024 * 1024;
 const VIDEO = ["Reel", "Short video", "Long video"];
 const PHOTO = ["Photo set"];
 const ADDONS = [
@@ -155,6 +154,49 @@ async function billingSetup(who: any, b: any) {
   return { ok: true, message: b.start === "next_month" ? "Billing set up. The first invoice goes out on the 1st." : "Billing set up. The first invoice is out now." };
 }
 
+/* ---------- Google Drive (client uploads) ---------- */
+const DAPI = "https://www.googleapis.com/drive/v3/files";
+const FOLDER_FOR = (mime: string, name: string) => {
+  const ext = (name.split(".").pop() || "").toLowerCase();
+  if (["ai", "eps", "svg", "psd", "indd", "fig", "sketch", "xd"].includes(ext)) return "Design files";
+  if (mime.startsWith("image/") || ["heic", "heif", "raw", "cr2", "nef", "arw", "dng"].includes(ext)) return "Photos";
+  if (mime.startsWith("video/") || ["mov", "mp4", "m4v", "avi", "mkv", "mts"].includes(ext)) return "Videos";
+  if (mime.startsWith("audio/")) return "Audio";
+  if (/pdf|word|document|sheet|excel|presentation|powerpoint|text|rtf|csv/.test(mime) || ["pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "csv", "pages", "key", "numbers"].includes(ext)) return "Documents";
+  return "Other";
+};
+async function gdrive(tok: string, url: string, init: RequestInit = {}) {
+  const r = await fetch(url, { ...init, headers: { authorization: `Bearer ${tok}`, "content-type": "application/json", ...(init.headers || {}) } });
+  if (r.status === 204) return {};
+  const j = await r.json();
+  if (!r.ok) throw new Error("Drive: " + (j.error?.message || r.status));
+  return j;
+}
+const qs = (v: string) => v.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+const folderName = (v: string) => String(v || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) || "Untitled";
+async function findOrMake(tok: string, name: string, parent?: string) {
+  const where = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${qs(name)}' and '${parent || "root"}' in parents`;
+  const { files = [] } = await gdrive(tok, `${DAPI}?q=${encodeURIComponent(where)}&fields=files(id)&orderBy=createdTime&pageSize=5`);
+  if (files[0]) return files[0].id as string;
+  const f = await gdrive(tok, `${DAPI}?fields=id`, { method: "POST", body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", ...(parent ? { parents: [parent] } : {}) }) });
+  return f.id as string;
+}
+async function clientFolder(tok: string, companyId: string, kind: string) {
+  const { data: rootRow } = await admin.from("app_secrets").select("value").eq("key", "drive_clients_root").maybeSingle();
+  let root = rootRow?.value as string | undefined;
+  const ok = async (id?: string | null) => !!id && !!(await gdrive(tok, `${DAPI}/${id}?fields=trashed`).then((f: any) => !f.trashed).catch(() => false));
+  if (!(await ok(root))) { root = await findOrMake(tok, "Clients"); await admin.from("app_secrets").upsert({ key: "drive_clients_root", value: root, updated_at: new Date().toISOString() }); }
+  const { data: co } = await admin.from("companies").select("name,drive_folder_id").eq("id", companyId).single();
+  let coFolder = co.drive_folder_id;
+  if (!(await ok(coFolder))) { coFolder = await findOrMake(tok, folderName(co.name), root); await admin.from("companies").update({ drive_folder_id: coFolder }).eq("id", companyId); }
+  const from = await findOrMake(tok, "From client", coFolder);
+  return await findOrMake(tok, kind, from);
+}
+async function driveReady() {
+  const { data } = await admin.from("app_secrets").select("value").eq("key", "google_scopes").maybeSingle();
+  return /auth\/drive(\s|$)/.test(data?.value || "");
+}
+
 /* ---------- who's asking ---------- */
 async function caller(req: Request, as?: string) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -187,7 +229,7 @@ async function dashboard(who: any) {
     admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_url,client_updated_at").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
     admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id,replied_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
-    admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
+    admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at,folder").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);
   const { data: me } = who.userId ? await admin.from("client_users").select("requests_seen_at,content_seen_at").eq("id", who.userId).single() : { data: null };
@@ -316,32 +358,43 @@ async function request(who: any, b: any) {
 async function uploadStart(who: any, b: any) {
   const size = Number(b.size) || 0;
   if (size <= 0) throw new Oops("That file looks empty.");
-  if (size > MAX_UPLOAD) throw new Oops("That file is over 50 MB. Send big videos as a Google Drive or Dropbox link in a request instead.");
-  const name = clean(b.name, 140).replace(/[^\w.\- ()]+/g, "_") || "file";
-  const path = `${who.companyId}/${crypto.randomUUID()}/${name}`;
-  const { data, error } = await admin.storage.from("client-files").createSignedUploadUrl(path);
-  if (error) throw new Error("Upload: " + error.message);
-  return { path, token: data.token };
+  if (size > 10 * 1024 ** 3) throw new Oops("That file is over 10 GB. Send it as a Google Drive or Dropbox link in a request instead.");
+  if (!(await driveReady())) throw new Oops("Uploads are paused for a moment. Email hello@storygrain.co and we'll sort it out.");
+  const name = clean(b.name, 200) || "file", mime = clean(b.mime, 120) || "application/octet-stream";
+  const origin = REDIRECTS.map((r) => new URL(r).origin).find((o) => o === b.origin) || "https://client.storygrain.co";
+  const kind = FOLDER_FOR(mime, name);
+  const tok = await gmailToken();
+  const parent = await clientFolder(tok, who.companyId, kind);
+  const r = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&fields=id,name,size,mimeType,webViewLink,parents", {
+    method: "POST",
+    headers: { authorization: `Bearer ${tok}`, "content-type": "application/json; charset=UTF-8", "x-upload-content-type": mime, "x-upload-content-length": String(size), origin },
+    body: JSON.stringify({ name, parents: [parent], description: `Sent by ${who.name || who.email} through the client portal` }),
+  });
+  const url = r.headers.get("location");
+  if (!r.ok || !url) throw new Error("Drive upload: " + (await r.text()).slice(0, 200));
+  return { upload_url: url, folder: kind };
 }
 
 async function uploadDone(who: any, b: any) {
-  const path = clean(b.path, 400);
-  if (!path.startsWith(who.companyId + "/")) throw new Oops("That upload doesn't belong to you.", 403);
-  const dir = path.split("/").slice(0, 2).join("/"), file = path.split("/").slice(2).join("/");
-  const { data: list } = await admin.storage.from("client-files").list(dir);
-  const obj = (list || []).find((o: any) => o.name === file);
-  if (!obj) throw new Oops("The upload didn't finish. Try again.");
+  const id = clean(b.file_id, 200);
+  const tok = await gmailToken();
+  const f = await gdrive(tok, `${DAPI}/${id}?fields=id,name,size,mimeType,webViewLink,parents,trashed`).catch(() => null);
+  const kind = FOLDER_FOR(clean(b.mime, 120), clean(b.name, 200));
+  const expected = f ? await clientFolder(tok, who.companyId, kind) : null;
+  if (!f || f.trashed || !(f.parents || []).includes(expected)) throw new Oops("The upload didn't finish. Try again.");
+  await gdrive(tok, `${DAPI}/${id}/permissions`, { method: "POST", body: JSON.stringify({ role: "reader", type: "anyone", allowFileDiscovery: false }) });
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
-  await admin.from("client_files").upsert({ company_id: who.companyId, path, name: clean(b.name, 200) || file, size: obj.metadata?.size ?? (Number(b.size) || null), mime: obj.metadata?.mimetype || clean(b.mime, 100) || null, uploaded_by: who.name || who.email }, { onConflict: "path" });
+  await admin.from("client_files").insert({ company_id: who.companyId, drive_file_id: f.id, drive_url: f.webViewLink, folder: kind, name: f.name, size: Number(f.size) || null, mime: f.mimeType, uploaded_by: who.name || who.email });
   const since = new Date(Date.now() - 3600e3).toISOString();
   const { data: recent } = await admin.from("tasks").select("id").eq("company_id", who.companyId).eq("done", false).like("title", "New files from%").gte("created_at", since).limit(1);
-  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal`, who.companyId, 1);
-  return { ok: true };
+  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal (Drive: Clients / ${co?.name} / From client)`, who.companyId, 1);
+  return { ok: true, folder: kind };
 }
 
 async function fileUrl(who: any, b: any) {
-  const { data: f } = await admin.from("client_files").select("path,company_id,name").eq("id", b.id).maybeSingle();
+  const { data: f } = await admin.from("client_files").select("path,company_id,name,drive_url").eq("id", b.id).maybeSingle();
   if (!f || f.company_id !== who.companyId) throw new Oops("That file wasn't found.", 404);
+  if (f.drive_url) return { url: f.drive_url };
   const { data, error } = await admin.storage.from("client-files").createSignedUrl(f.path, 600, { download: f.name });
   if (error) throw new Error(error.message);
   return { url: data.signedUrl };

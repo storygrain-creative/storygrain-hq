@@ -244,35 +244,36 @@ function requests() {
 function files() {
   const v = $('#v');
   v.innerHTML = `<div class="hello"><h1>Files</h1><p>Send us logos, photos, product shots or anything we should use. Only you and Storygrain can see these.</p></div>
-  <label class="drop" id="dz"><input type="file" id="fi" multiple hidden><b>Drop files here</b><span class="muted">or tap to choose. Up to 50 MB each. For bigger videos, send a Google Drive or Dropbox link in a request.</span></label>
+  <label class="drop" id="dz"><input type="file" id="fi" multiple hidden><b>Drop files here</b><span class="muted">or tap to choose. Photos, videos, logos, documents. Big video files are fine.</span></label>
   <div id="ups" class="list" style="margin-top:10px"></div>
   <div class="sec"><h2>Sent to Storygrain<span class="mono muted">${data.files.length}</span></h2>
-  <div class="card">${data.files.length ? `<div class="list">${data.files.map((f) => `<div class="li"><div class="t"><b>${esc(f.name)}</b><span>${size(f.size)} · ${fmtDate(f.created_at.slice(0, 10))}${f.uploaded_by ? ' · ' + esc(f.uploaded_by) : ''}</span></div><button class="btn ghost sm" data-f="${f.id}">Download</button></div>`).join('')}</div>` : `<p class="empty">Nothing uploaded yet.</p>`}</div></div>`;
+  <div class="card">${data.files.length ? `<div class="list">${data.files.map((f) => `<div class="li"><div class="t"><b>${esc(f.name)}</b><span>${f.folder ? esc(f.folder) + ' · ' : ''}${size(f.size)} · ${fmtDate(f.created_at.slice(0, 10))}${f.uploaded_by ? ' · ' + esc(f.uploaded_by) : ''}</span></div><button class="btn ghost sm" data-f="${f.id}">Open</button></div>`).join('')}</div>` : `<p class="empty">Nothing uploaded yet.</p>`}</div></div>`;
   const dz = $('#dz'), fi = $('#fi');
   fi.onchange = () => upload([...fi.files]);
   dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('over'); };
   dz.ondragleave = () => dz.classList.remove('over');
   dz.ondrop = (e) => { e.preventDefault(); dz.classList.remove('over'); upload([...e.dataTransfer.files]); };
-  $$('[data-f]', v).forEach((b) => b.onclick = async () => { try { const r = await api('file_url', { id: b.dataset.f }); location.href = r.url; } catch (e) { toast(e.message); } });
+  $$('[data-f]', v).forEach((b) => b.onclick = async () => { try { const r = await api('file_url', { id: b.dataset.f }); window.open(r.url, '_blank', 'noopener'); } catch (e) { toast(e.message); } });
 }
 async function upload(list) {
   if (!list.length || viewOnly()) return;
   const box = $('#ups'); let ok = 0;
   for (const f of list) {
     const row = document.createElement('div'); row.className = 'li';
-    row.innerHTML = `<div class="t"><b>${esc(f.name)}</b><span>${size(f.size)}</span><div class="prog"><i></i></div></div>`; box.prepend(row);
-    const bar = $('.prog i', row), note = $('span', row);
+    row.innerHTML = `<div class="t"><b>${esc(f.name)}</b><span>${size(f.size)} · <span class="pc">starting</span></span><div class="prog"><i></i></div></div>`; box.prepend(row);
+    const bar = $('.prog i', row), pc = $('.pc', row);
     try {
-      if (f.size > 50 * 1024 * 1024) throw new Error('Over 50 MB. Send a Drive or Dropbox link in a request instead.');
-      bar.style.width = '15%';
-      const s = await api('upload_start', { name: f.name, size: f.size, mime: f.type });
-      bar.style.width = '35%';
-      const { error } = await sb.storage.from('client-files').uploadToSignedUrl(s.path, s.token, f, { contentType: f.type || 'application/octet-stream' });
-      if (error) throw new Error(error.message);
-      bar.style.width = '85%';
-      await api('upload_done', { path: s.path, name: f.name, size: f.size, mime: f.type });
-      bar.style.width = '100%'; note.textContent = size(f.size) + ' · sent'; ok++;
-    } catch (e) { note.innerHTML = `<span class="err">${esc(e.message)}</span>`; bar.parentElement.remove(); }
+      const s = await api('upload_start', { name: f.name, size: f.size, mime: f.type, origin: location.origin });
+      const res = await new Promise((done, fail) => {
+        const x = new XMLHttpRequest(); x.open('PUT', s.upload_url); x.setRequestHeader('content-type', f.type || 'application/octet-stream');
+        x.upload.onprogress = (e) => { if (e.lengthComputable) { const p = Math.round(e.loaded / e.total * 100); bar.style.width = p + '%'; pc.textContent = p + '%'; } };
+        x.onload = () => x.status < 300 ? done(JSON.parse(x.responseText || '{}')) : fail(new Error('Upload failed. Try again.'));
+        x.onerror = () => fail(new Error('Upload failed. Check your connection and try again.'));
+        x.send(f);
+      });
+      await api('upload_done', { file_id: res.id, name: f.name, mime: f.type });
+      bar.style.width = '100%'; pc.textContent = 'sent'; ok++;
+    } catch (e) { pc.innerHTML = `<span class="err">${esc(e.message)}</span>`; bar.parentElement.remove(); }
   }
   if (ok) { toast(`${ok} file${ok > 1 ? 's' : ''} sent. Thanks!`); await load(false); files(); }
 }
