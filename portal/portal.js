@@ -18,7 +18,6 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const app = $('#app');
 let session = null, data = null, tab = 'home', month = null;
 
-const MARK = `<svg viewBox="0 0 232.42 460" aria-hidden="true"><path fill="currentColor" transform="translate(-33.213,-14.812) scale(0.96216)" d="M68.576,261.172C61.111,268.260 65.241,339.837 116.769,374.726C162.169,405.465 186.120,404.395 229.743,462.306C256.833,407.864 221.798,348.760 164.206,317.936C137.459,303.622 113.824,290.711 68.576,261.172ZM80.337,149.884C63.739,236.819 144.836,274.809 159.068,283.302C195.333,304.945 203.330,307.549 237.235,349.430C257.868,304.022 236.383,242.703 178.347,208.503C151.943,192.944 132.535,183.903 80.337,149.884ZM146.998,46.574C127.227,69.474 131.690,119.294 143.882,139.612C167.914,179.664 190.372,173.255 236.967,231.032C248.031,217.300 245.006,178.319 233.134,153.162C212.217,108.838 172.708,106.866 146.998,46.574Z"/></svg>`;
 const LOGO = `<svg class="m" aria-hidden="true"><use href="#sg-mark"></use></svg><svg class="w" role="img" aria-label="StoryGrain"><use href="#sg-word"></use></svg>`;
 const ICON = {
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
@@ -200,6 +199,7 @@ function drawMedia() {
     tiles.forEach((t, i) => t.classList.toggle('hide', open && i >= ALBUM_SHOW));
     b.dataset.open = open ? '0' : '1'; b.textContent = open ? `Show all ${tiles.length}` : 'Show less';
   });
+  $$('img[data-ext]', v).forEach((img) => img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'ext', textContent: img.dataset.ext })));
   $$('.mtile', v).forEach((t) => {
     const f = albumOf(t.dataset.a).files[Number(t.dataset.i)];
     $('.sel', t).onclick = (e) => { e.stopPropagation(); togglePick(f.id); };
@@ -281,7 +281,7 @@ async function savePicked() {
 function tile(f, albumId, i) {
   const k = kindOf(f), hidden = i >= ALBUM_SHOW ? ' hide' : '';
   const art = k === 'image' || k === 'video' || k === 'pdf'
-    ? `<img loading="lazy" src="${thumb(f.id)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ext',textContent:'${extOf(f.name) || 'FILE'}'}))">`
+    ? `<img loading="lazy" src="${thumb(f.id)}" alt="" data-ext="${esc(extOf(f.name) || 'FILE')}">`
     : `<span class="ext">${esc(extOf(f.name) || 'FILE')}</span>`;
   return `<div class="mtile${hidden}" data-a="${albumId}" data-i="${i}">
     <div class="art"><button class="openart" aria-label="Open ${esc(f.name)}">${art}${k === 'video' ? `<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>${f.seconds != null ? `<span class="dur">${fmtDur(f.seconds)}</span>` : ''}` : ''}</button>

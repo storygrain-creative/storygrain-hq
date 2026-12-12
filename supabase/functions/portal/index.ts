@@ -166,7 +166,7 @@ async function billingPortal(who: any, b: any) {
   const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
   if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
   const ret = clean(b.return_url, 300);
-  const s = await stripe("POST", "billing_portal/sessions", { customer: plan.stripe_customer_id, return_url: REDIRECTS.some((r) => ret.startsWith(r)) ? ret : REDIRECTS[0] });
+  const s = await stripe("POST", "billing_portal/sessions", { customer: plan.stripe_customer_id, return_url: REDIRECTS.some((r) => ret === r || ret.startsWith(r + "/")) ? ret : REDIRECTS[0] });
   return { url: s.url };
 }
 // Team only: create the Stripe customer and monthly subscription for a client.

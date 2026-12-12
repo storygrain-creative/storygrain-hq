@@ -65,7 +65,7 @@ async function lead(d: any, source: string, noteTitle: string, noteBody: string,
   const personId = await findOrMakePerson(d, companyId);
   const { deal, isNew } = await dealFor(companyId, personId, d, source);
   const patch: any = { next_step: nextStep };
-  if (!isNew && (deal.stage === "Lost" || deal.stage === "Outreach")) patch.stage = "Lead";
+  if (!isNew && deal.stage === "Lost") patch.stage = "Lead";
   await admin.from("deals").update(patch).eq("id", deal.id);
   await admin.from("notes").insert({ deal_id: deal.id, company_id: companyId, person_id: personId, title: noteTitle, body: noteBody || "(no message)", created_by: "Website" });
   await admin.from("tasks").insert({ title: `Reply to ${d.name || d.email}${d.business ? ` (${d.business})` : ""}: new ${source} lead`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, person_id: personId, created_by: "Website" });
@@ -79,7 +79,7 @@ async function signed(d: any) {
   const personId = await findOrMakePerson(d, companyId);
   const { deal } = await dealFor(companyId, personId, d, "Website contact form");
   const pdf = d.signed_agreement && (d.signed_agreement.url || d.signed_agreement);
-  await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: PRICE[d.package] || deal.value, last_contacted: today(),
+  await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: deal.value || PRICE[d.package] || null, last_contacted: today(),
     next_step: `Signed the ${d.package || ""} agreement. Confirm billing is set up in Stripe, then schedule the kickoff.` }).eq("id", deal.id);
   const { data: link } = await admin.from("deal_people").select("person_id").eq("deal_id", deal.id).eq("person_id", personId).maybeSingle();
   if (!link) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: personId });

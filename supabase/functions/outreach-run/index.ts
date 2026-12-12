@@ -176,20 +176,14 @@ async function noteOurReply(companyId: string, at: string) {
   if (Object.keys(patch).length) await admin.from("deals").update(patch).eq("id", deal.id);
 }
 
-/* ---------- a reply turns an Outreach company into a Lead ---------- */
+/* ---------- a reply to cold outreach starts a Lead deal ---------- */
 async function promoteOnReply(personId: string, log: any[]) {
   const { data: p } = await admin.from("people").select("name,company_id,enrollments(status,sequences(sender))").eq("id", personId).maybeSingle();
   if (!p?.company_id) return;
   const sender = (p.enrollments || []).map((e: any) => e.sequences?.sender).find(Boolean) || null;
   const { data: deal } = await admin.from("deals").select("id,stage").eq("company_id", p.company_id).order("updated_at", { ascending: false }).limit(1).maybeSingle();
   const step = `${p.name} replied to outreach. Read it and reply.`;
-  if (deal) {
-    if (deal.stage !== "Outreach") return;
-    await admin.from("deals").update({ stage: "Lead", next_step: step }).eq("id", deal.id);
-    await admin.from("deal_stage_history").update({ changed_by: "Outreach reply" }).eq("deal_id", deal.id).eq("to_stage", "Lead").gte("changed_at", new Date(Date.now() - 60e3).toISOString());
-    log.push({ promoted: p.name, to: "Lead" });
-    return;
-  }
+  if (deal) return; // they already have a deal; the reply shows up on it
   const { data: co } = await admin.from("companies").select("name").eq("id", p.company_id).single();
   const { data: nd } = await admin.from("deals").insert({ name: co?.name || p.name, company_id: p.company_id, stage: "Lead", lead_source: "Cold outreach", brought_in_by: sender, package: "Undecided", times_contacted: 0, next_step: step, created_by: "Outreach" }).select("id").single();
   if (nd) { await admin.from("deal_people").insert({ deal_id: nd.id, person_id: personId }); log.push({ new_deal: co?.name, stage: "Lead" }); }

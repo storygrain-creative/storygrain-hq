@@ -216,13 +216,13 @@ function shell(active, title, actions = '', onAdd = null) {
     </aside>
     <main class="main">
       <div id="sysbar"></div>
-      <div class="top"><h1>${title}</h1><span class="sp"></span>
+      <div class="top"><h1>${esc(title)}</h1><span class="sp"></span>
         <div class="search" id="sbtn">${icon('search').replace('<svg', '<svg width="15" height="15"')}Search<kbd>Ctrl K</kbd></div>${actions}</div>
       <div id="view"><p class="muted">Loading…</p></div>
     </main>
   </div>`;
   $('#so').onclick = () => sb.auth.signOut();
-  $('#spw').onclick = setPassword;
+  $('#spw').onclick = () => setPassword();
   $('#sbtn').onclick = openSearch;
   $('#msearch').onclick = openSearch;
   if ($('#mback')) $('#mback').onclick = () => history.length > 1 ? history.back() : (location.hash = '#/' + location.hash.split('/')[1]);
@@ -319,7 +319,7 @@ async function home() {
   </div>`;
   v.insertAdjacentHTML('afterbegin', `<div class="only-m qgrid">${[['schedule','Schedule'],['delivery','Delivery'],['mileage','Mileage'],['tasks','Tasks'],['reports','Reports'],['talking-points','Talking points','talk']].map(([k, l, ic]) => `<a class="btn ghost" href="#/${k}">${icon(ic || k)} ${l}</a>`).join('')}</div>`);
   v.insertAdjacentHTML('beforeend', `<p class="only-m" style="text-align:center;margin:24px 0 0;font-size:13px"><button class="link" id="hpw">Set password</button> · <button class="link" id="hso">Sign out</button></p>`);
-  $('#hpw', v).onclick = setPassword; $('#hso', v).onclick = () => sb.auth.signOut();
+  $('#hpw', v).onclick = () => setPassword(); $('#hso', v).onclick = () => sb.auth.signOut();
   bindGo(v); bindTaskChecks(v); bindInbound(v, home); bindOwed(v, owed, home);
 }
 
@@ -580,7 +580,7 @@ function deleteCompany(co, n) {
     for (const b of live) await meetingApi({ id: b.id, action: 'cancel' });
     if (n.portal) await portalApi({ action: 'purge', as: co.id });
     const { error } = await sb.rpc('delete_company', { cid: co.id });
-    if (error) return toast("Couldn't delete: " + error.message);
+    if (error) throw error;
     toast(co.name + ' deleted'); location.hash = '#/companies';
   });
 }
@@ -747,9 +747,9 @@ async function companyPage(id) {
       ${portalCard(portal, isClient)}
       ${trips.length ? `<div class="card o8"><h2>Mileage<span class="mono">${trips.length} trip${trips.length > 1 ? 's' : ''}</span></h2><div class="muted">${DRIVERS.map(w => { const m = trips.filter(x => x.driver === w).reduce((a, x) => a + Number(x.miles), 0); return m ? `${w}: ${m.toFixed(1)} mi` : ''; }).filter(Boolean).join(' · ')}</div></div>` : ''}
       <div class="card o9"><h2>Company details</h2>
-        <div class="tags" id="tagbox" style="margin-bottom:12px">${(co.tags || []).map(g => `<span class="tag">${esc(g)}<button data-rm="${esc(g)}" aria-label="Remove tag">×</button></span>`).join('')}<input id="tagin" placeholder="+ tag" list="taglist"></div>
+        <div class="tags" id="tagbox" style="margin-bottom:12px">${(co.tags || []).map(g => `<span class="tag">${esc(g)}<button data-rm="${esc(g)}" aria-label="Remove tag">×</button></span>`).join('')}<input id="tagin" placeholder="+ tag"></div>
         <div style="display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap"><button class="btn sm ghost" id="enr">Find details</button><span class="muted" style="font-size:12.5px">${esc(co.enrich_note || 'Fills in a blank address, phone and socials from their website.')}</span></div>
-        <div class="socials">${SOCIALS.filter(([k]) => co[k]).map(([k, l, base]) => `<a href="${socialUrl(co[k], base)}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
+        <div class="socials">${SOCIALS.filter(([k]) => co[k]).map(([k, l, base]) => `<a href="${esc(socialUrl(co[k], base))}" target="_blank" rel="noopener">${l}</a>`).join('')}</div>
         <dl class="kv" style="margin-top:12px">
         <dt>Name</dt><dd><input class="edit" data-f="name" value="${esc(co.name)}"></dd>
         <dt>Domain</dt><dd><input class="edit" data-f="domain" value="${esc(co.domain || '')}">${co.domain ? `<a class="link" style="font-size:12px" href="https://${esc(co.domain)}" target="_blank" rel="noopener">visit</a>` : ''}</dd>
@@ -850,7 +850,7 @@ async function people() {
     $('#tb', v).innerHTML = rows.map(x => `<tr class="click" data-go="#/people/${x.id}">
       <td><b>${esc(x.name)}</b><div class="muted" style="font-size:12px">${esc(x.title || '')}</div></td>
       <td>${x.companies ? esc(x.companies.name) : ''}</td><td class="muted only-d">${esc(x.email || '')}</td>
-      <td>${(en[x.id] || []).map(z => `<span class="pill ${z.status === 'replied' ? 'dark' : ''}">${esc(z.sequences.sender)} · ${z.status === 'active' ? 'step ' + z.steps_sent + ' of 4' : z.status}</span>`).join(' ')}</td></tr>`).join('');
+      <td>${(en[x.id] || []).map(z => `<span class="pill ${z.status === 'replied' ? 'dark' : ''}">${esc(z.sequences.sender)} · ${z.status === 'active' ? 'step ' + z.steps_sent : z.status}</span>`).join(' ')}</td></tr>`).join('');
     $('#cnt', v).textContent = rows.length + ' people';
     bindGo(v);
   };
@@ -1153,12 +1153,12 @@ async function schedule() {
     q(sb.from('bookings').select('*, companies(id,name)').gte('ends_at', now).eq('status', 'booked').order('starts_at')),
   ]);
   if (!v.isConnected) return;
-  const d0 = new Date(); const days = [...Array(14)].map((_, i) => { const d = new Date(d0); d.setDate(d.getDate() + i + 1); return d; }).filter(d => d.getDay() % 6);
+  const days = [...Array(14)].map((_, i) => new Date(Date.now() + (i + 1) * 864e5)).filter(d => !['Sat', 'Sun'].includes(d.toLocaleDateString('en-US', { weekday: 'short', timeZone: CT })));
   v.innerHTML = `<div style="display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-bottom:14px"><span class="muted" style="font-size:13px">For someone who isn't in HQ yet</span><button class="btn sm" id="genlink">${icon('schedule').replace('<svg', '<svg width="15" height="15"')} Booking link</button></div><div class="grid g2">
     <div class="card"><h2>Open times for booking<span class="mono">next 2 weeks</span></h2>
       <p class="muted" style="margin:0 0 12px;font-size:13.5px">Booking links only offer times inside these windows. HQ also skips anything on the Storygrain calendar, keeps an hour clear around every meeting, and needs 24 hours' notice.</p>
       <form id="wf" style="display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:8px;align-items:end">
-        <div><label class="mono muted" for="wd">Day</label><select class="input" id="wd" style="width:100%">${days.map(d => `<option value="${d.toISOString().slice(0, 10)}">${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' })}</option>`).join('')}</select></div>
+        <div><label class="mono muted" for="wd">Day</label><select class="input" id="wd" style="width:100%">${days.map(d => `<option value="${d.toLocaleDateString('en-CA', { timeZone: CT })}">${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: CT })}</option>`).join('')}</select></div>
         <div><label class="mono muted" for="ws">From</label><input class="input" id="ws" type="time" value="09:00" style="width:100%"></div>
         <div><label class="mono muted" for="we">To</label><input class="input" id="we" type="time" value="16:00" style="width:100%"></div>
         <button class="btn">Add</button></form>
@@ -1171,9 +1171,9 @@ async function schedule() {
   $('#wf', v).onsubmit = async (e) => {
     e.preventDefault();
     const day = $('#wd', v).value, s = $('#ws', v).value, en = $('#we', v).value;
-    const start = new Date(`${day}T${s}:00`), end = new Date(`${day}T${en}:00`);
-    if (end <= start) return toast('End has to be after start');
-    await q(sb.from('availability_windows').insert({ starts_at: start.toISOString(), ends_at: end.toISOString() }));
+    const startIso = ctToIso(day, s), endIso = ctToIso(day, en);
+    if (new Date(endIso) <= new Date(startIso)) return toast('End has to be after start');
+    await q(sb.from('availability_windows').insert({ starts_at: startIso, ends_at: endIso }));
     toast('Added'); schedule();
   };
   $$('[data-delw]', v).forEach(b => b.onclick = async () => { await q(sb.from('availability_windows').delete().eq('id', b.dataset.delw)); schedule(); });
@@ -1181,7 +1181,7 @@ async function schedule() {
 async function bookingLink(dealId, personId, personEmail, companyName) {
   const [link] = await q(sb.from('booking_links').insert({ deal_id: dealId, person_id: personId || null, label: companyName }).select());
   const url = MEET_URL(link.token);
-  const [{ count }] = [await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString())];
+  const { count } = await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString());
   modal(`<h2>${companyName ? 'Booking link for ' + esc(companyName) : 'Booking link'}</h2>
     ${!count ? `<p style="color:var(--error)">No open times are set yet, so the link will show nothing. <a href="#/schedule">Add times first.</a></p>` : ''}
     <input class="input" id="bl" value="${url}" readonly onclick="this.select()">
@@ -1206,7 +1206,7 @@ function shootLink(co, pt, onDone) {
       const hours = Number($('#sl-h', s).value) || 2, pid = $('#sl-p', s).value || null, person = ppl.find(x => x.id === pid);
       const [link] = await q(sb.from('booking_links').insert({ kind: 'shoot', company_id: co.id, person_id: pid, label: co.name + ' shoot', duration_min: Math.round(hours * 60), min_notice_hours: 48, show_in_portal: $('#sl-portal', s).checked }).select());
       const url = MEET_URL(link.token);
-      const [{ count }] = [await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString())];
+      const { count } = await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString());
       s.remove(); onDone?.();
       modal(`<h2>Shoot link for ${esc(co.name)}</h2>${!count ? `<p style="color:var(--error)">No open times are set yet, so the link will show nothing. <a href="#/schedule">Add times first.</a></p>` : ''}
         <input class="input" id="bl" value="${url}" readonly onclick="this.select()">
@@ -1390,7 +1390,7 @@ async function tripForm(pre = {}, onDone) {
       if (!to || !a || !b || !out) return;
       const n = ++calcN; note.textContent = 'Figuring miles…';
       const mi = await routeMiles([a, to, b]);
-      if (n !== calcN && !s.isConnected) return;
+      if (n !== calcN || !s.isConnected) return;
       if (mi == null) { note.textContent = 'Couldn\'t map that address. Check it, or type the miles in.'; return; }
       st.legs[w].miles = mi; st.legs[w].auto = true; out.value = mi; note.textContent = 'Estimated round trip';
     };
@@ -1455,8 +1455,7 @@ async function tripForm(pre = {}, onDone) {
   });
 }
 /* ---------- reports ---------- */
-const PKG_PRICE = { Starter: 2000, Standard: 3500, Full: 6000 };
-const dealValue = (d) => Number(d.value) || PKG_PRICE[d.package] || 0;
+const dealValue = valOf;
 const pct = (a, b) => b ? Math.round(a / b * 100) + '%' : '—';
 /* ---------- talking points ---------- */
 // How to explain each package bullet and the ad spend rules. Editable by the team.
@@ -1525,7 +1524,7 @@ async function reports() {
   ]);
   if (!v.isConnected) return;
   const inRange = (t) => new Date(t) >= new Date(since);
-  const WON = ['Signed', 'Active Client'], OPEN = STAGES.filter(x => !WON.includes(x) && x !== 'Lost' && x !== 'Outreach');
+  const WON = ['Signed', 'Active Client'], OPEN = STAGES.filter(x => !WON.includes(x) && x !== 'Lost');
   const won = deals.filter(d => WON.includes(d.stage)), lost = deals.filter(d => d.stage === 'Lost'), open = deals.filter(d => OPEN.includes(d.stage));
   // days from first seen to signed
   const signedAt = {}, firstAt = {};
@@ -1551,9 +1550,7 @@ async function reports() {
     return { name, contacted: contacted.length, sent: es.reduce((a, e) => a + (e.steps_sent || 0), 0), replied, rate: pct(replied, contacted.length), bounced,
       meetings: [...cos].filter(c => meetCos.has(c)).length, deals: [...cos].filter(c => dealCos.has(c)).length }; });
   // who did what
-  const people = ['Eric', 'Austin'];
-  const TOUCH = ['Call', 'Text', 'In person', 'Social DM', 'Voicemail', 'Other'];
-  const who = people.map(n => ({ n, touches: notes.filter(x => x.created_by === n && TOUCH.includes(x.title)).length, notes: notes.filter(x => x.created_by === n && !TOUCH.includes(x.title)).length,
+  const who = OWNERS.map(n => ({ n, touches: notes.filter(x => x.created_by === n && TOUCHES.includes(x.title)).length, notes: notes.filter(x => x.created_by === n && !TOUCHES.includes(x.title)).length,
     tasksDone: tasks.filter(t => t.done && (t.assignee === n)).length, stageMoves: hist.filter(h => h.changed_by === n && inRange(h.changed_at)).length,
     miles: trips.filter(t => t.driver === n).reduce((a, t) => a + Number(t.miles || 0), 0), signed: hist.filter(h => h.changed_by === n && h.to_stage === 'Signed' && inRange(h.changed_at)).length }));
   const sentN = mails.filter(m => m.direction === 'sent').length, recvN = mails.filter(m => m.direction === 'received').length;
@@ -1754,14 +1751,14 @@ function bindPortal(v, pt, co, reload) {
       $('#cx', s).onclick = () => s.remove();
       if (x.id) $('#sh-del', s).onclick = async () => { if (!confirmBox('Delete this shoot? It comes off the calendar too.')) return;
         await q(sb.from('shoots').update({ status: 'Cancelled' }).eq('id', x.id));
-        await fetch(SUPABASE_URL + '/functions/v1/booking', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ staff: true, action: 'shoot_event', shoot_id: x.id }) }).catch(() => {});
+        await meetingApi({ action: 'shoot_event', shoot_id: x.id }).catch(() => {});
         await q(sb.from('shoots').delete().eq('id', x.id)); s.remove(); reload(); };
       $('#shf', s).onsubmit = async (e) => { e.preventDefault();
         const row = { company_id: co.id, starts_at: new Date($('#sh-at', s).value).toISOString(), hours: Number($('#sh-h', s).value) || 2, location: $('#sh-l', s).value.trim() || null, details: $('#sh-d', s).value.trim() || null };
         let id = x.id;
         if (x.id) await q(sb.from('shoots').update({ ...row, status: $('#sh-st', s).value }).eq('id', x.id)); else id = (await q(sb.from('shoots').insert({ ...row, created_by: who }).select('id')))[0]?.id;
         s.remove(); toast('Saved');
-        if (id) fetch(SUPABASE_URL + '/functions/v1/booking', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ staff: true, action: 'shoot_event', shoot_id: id }) }).catch(() => {});
+        if (id) meetingApi({ action: 'shoot_event', shoot_id: id }).catch(() => {});
         reload(); };
     });
   };
@@ -1884,7 +1881,8 @@ async function clientList() {
   return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 // Posted pieces from before this month are archived: off the board, still in the Archive view and the client's portal.
-const isArchived = (i) => { const d = i.post_date || i.due || i.shoot_date; const m0 = new Date(); const start = new Date(m0.getFullYear(), m0.getMonth(), 1).toISOString().slice(0, 10); return i.stage === 'Posted' && (!d || d < start); };
+const ctToday = () => new Date().toLocaleDateString('en-CA', { timeZone: CT });
+const isArchived = (i) => { const d = i.post_date || i.due || i.shoot_date; const start = ctToday().slice(0, 8) + '01'; return i.stage === 'Posted' && (!d || d < start); };
 async function delivery(clientId, openId) {
   const showArchive = location.hash.includes('archive');
   const v = shell('delivery', 'Delivery', `<button class="btn" id="ndv">+ New deliverable</button>`, () => deliverableForm({ company_id: clientId }, null, () => delivery(clientId)));
@@ -1899,12 +1897,12 @@ async function delivery(clientId, openId) {
   const [plan] = clientId ? await q(sb.from('client_plans').select('*').eq('company_id', clientId)) : [null];
   const mShoots = clientId ? await q(sb.from('shoots').select('starts_at,hours,status').eq('company_id', clientId).neq('status', 'Cancelled')) : [];
   if (!v.isConnected) return;
-  const now = new Date(), mStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10), mEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
+  const now = new Date(), [cy, cm] = ctToday().split('-').map(Number), mStart = ctToday().slice(0, 8) + '01', mEnd = `${cy}-${String(cm).padStart(2, '0')}-${String(new Date(cy, cm, 0).getDate()).padStart(2, '0')}`;
   const thisMonth = items.filter(i => i.due && i.due >= mStart && i.due <= mEnd);
   const inM = items.filter(i => { const d = i.post_date || i.due || i.shoot_date; return d && d >= mStart && d <= mEnd; });
   const isDone = (i) => ['Approved', 'Posted'].includes(i.stage), qn = (arr) => arr.reduce((n, i) => n + (Number(i.qty) || 1), 0);
   const vids = inM.filter(i => ['Reel', 'Short video', 'Long video'].includes(i.kind)), phos = inM.filter(i => i.kind === 'Photo set');
-  const shM = mShoots.filter(x => { const d = new Date(x.starts_at).toISOString().slice(0, 10); return d >= mStart && d <= mEnd; }), shUsed = shM.filter(x => x.status === 'Done' || new Date(x.starts_at) < now).reduce((n, x) => n + Number(x.hours), 0), shAll = shM.reduce((n, x) => n + Number(x.hours), 0);
+  const shM = mShoots.filter(x => { const d = new Date(x.starts_at).toLocaleDateString('en-CA', { timeZone: CT }); return d >= mStart && d <= mEnd; }), shUsed = shM.filter(x => x.status === 'Done' || new Date(x.starts_at) < now).reduce((n, x) => n + Number(x.hours), 0), shAll = shM.reduce((n, x) => n + Number(x.hours), 0);
   const meter = (label, done, planned, inc, unit = '') => { const max = inc || Math.max(planned, done, 1), pc = (n) => Math.min(100, Math.round(n / max * 100));
     return `<div><div style="display:flex;align-items:baseline;gap:6px"><b>${label}</b><span style="margin-left:auto;font-weight:800">${done}</span><span class="muted" style="font-size:12.5px">${inc ? 'of ' + inc + unit : unit + ' (per plan)'}</span></div>
       <div style="height:8px;background:var(--tint);border-radius:9px;position:relative;overflow:hidden;margin:6px 0 4px"><i style="position:absolute;inset:0 auto 0 0;width:${pc(planned)}%;background:#DCE2D3;border-radius:9px"></i><i style="position:absolute;inset:0 auto 0 0;width:${pc(done)}%;background:var(--forest);border-radius:9px"></i></div>
@@ -1981,7 +1979,7 @@ async function deliverableForm(d = {}, clients, onDone) {
     <label>Files</label>${editing ? `<div class="dvfiles"><div id="dv-files" class="muted" style="font-size:13px">Loading files…</div>
       <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px"><label class="btn sm ghost" style="margin:0;cursor:pointer"><input type="file" id="dv-up" multiple hidden>Upload to Google Drive</label>
       <a class="link" id="dv-folder" target="_blank" rel="noopener" style="font-size:13px;${d.drive_folder_url ? '' : 'display:none'}" href="${esc(d.drive_folder_url || '#')}">Open folder</a></div>
-      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Saved to Storygrain Clients / ${esc(clients?.find(c => c.id === d.company_id)?.name || 'client')} / ${esc(d.title)} in Drive. The client gets Watch & download in their portal once it's in Client review.</p></div>`
+      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Saved to Clients / ${esc(clients?.find(c => c.id === d.company_id)?.name || 'client')} / ${esc(d.kind ? (d.kind === 'Photo set' ? 'Photos' : 'Videos') : 'Other')} / ${esc(d.title)} in Drive. The client gets Watch & download in their portal once it's in Client review.</p></div>`
       : '<p class="muted" style="font-size:13px;margin:0">Add the deliverable first, then open it to upload files.</p>'}
     <label>Posted link</label><input class="input" id="dv-url" value="${esc(d.posted_url || '')}" placeholder="Once it's live">
     <label class="chk" style="font-weight:400"><input type="checkbox" id="dv-vis" ${d.client_visible === false ? '' : 'checked'}> Client can see this in their portal</label>

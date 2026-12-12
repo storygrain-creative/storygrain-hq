@@ -272,11 +272,12 @@ Deno.serve(async (req) => {
     if (link.deal_id) {
       await admin.from("notes").insert({ deal_id: link.deal_id, company_id: link.deals?.company_id, person_id: personId, created_by: "Booking page", title: `Meeting booked: ${fmt(start)}`, body: `**${name}** (${email}${b.phone ? ", " + b.phone : ""}) booked through the Storygrain link.\n\n- **When:** ${fmt(start)} Central, ${link.duration_min} min\n- **Where:** ${b.address || "not given"}${b.notes ? "\n- **Their notes:** " + b.notes : ""}` });
       const patch: any = { next_step: `Meeting ${fmt(start)}${b.address ? " at " + b.address : ""}`, last_contacted: todayCT() };
-      if (link.deals?.stage === "Lead" || link.deals?.stage === "Outreach") patch.stage = "First Meeting";
+      if (link.deals?.stage === "Lead") patch.stage = "First Meeting";
       await admin.from("deals").update(patch).eq("id", link.deal_id);
     }
     return json({ ok: true, when: fmt(start), duration: link.duration_min, manage: manageUrl(m) });
   } catch (err) {
-    return json({ error: "Something went wrong on our end. Email hello@storygrain.co and we'll get you scheduled.", detail: String(err) }, 500);
+    console.error(err);
+    return json({ error: "Something went wrong on our end. Email hello@storygrain.co and we'll get you scheduled." }, 500);
   }
 });

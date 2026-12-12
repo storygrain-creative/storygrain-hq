@@ -73,7 +73,6 @@ async function ensureFolder(tok: string, d: any) {
     if (cur && !cur.trashed) {
       const old = (cur.parents || []).filter((p: string) => p !== kindFolder);
       if (old.length) await drive(tok, `${API}/${cur.id}?addParents=${kindFolder}&removeParents=${old.join(",")}&fields=id`, { method: "PATCH", body: "{}" });
-      await tidyOld(tok);
       return { id: cur.id, url: cur.webViewLink };
     }
   }
@@ -83,22 +82,6 @@ async function ensureFolder(tok: string, d: any) {
   return { id: f.id, url: f.webViewLink };
 }
 
-// The first version kept files in a separate "Storygrain Clients" folder. Once it's empty, trash it.
-async function tidyOld(tok: string) {
-  const old = await secret("drive_clients_folder");
-  if (!old) return;
-  const where = `'${old}' in parents and trashed = false`;
-  const kids = await drive(tok, `${API}?q=${encodeURIComponent(where)}&fields=files(id,mimeType)&pageSize=50`).catch(() => null);
-  if (!kids) return;
-  // empty company folders left behind can go too
-  for (const k of kids.files || []) {
-    if (k.mimeType !== "application/vnd.google-apps.folder") return;
-    const inner = await drive(tok, `${API}?q=${encodeURIComponent(`'${k.id}' in parents and trashed = false`)}&fields=files(id)&pageSize=1`);
-    if ((inner.files || []).length) return;
-  }
-  await drive(tok, `${API}/${old}`, { method: "PATCH", body: JSON.stringify({ trashed: true }) }).catch(() => null);
-  await admin.from("app_secrets").delete().eq("key", "drive_clients_folder");
-}
 
 async function teamMember(req: Request) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -132,7 +115,6 @@ Deno.serve(async (req) => {
     }
     if (b.action === "list") {
       if (!(await alive(tok, d.drive_folder_id))) return json({ files: [], folder_url: null });
-      await ensureFolder(tok, d); // moves folders from the first version into Clients / company / kind
       const q = encodeURIComponent(`'${d.drive_folder_id}' in parents and trashed = false`);
       const { files = [] } = await drive(tok, `${API}?q=${q}&fields=files(id,name,size,mimeType,webViewLink,thumbnailLink,createdTime)&orderBy=createdTime&pageSize=500`);
       return json({ files, folder_url: d.drive_folder_url });
