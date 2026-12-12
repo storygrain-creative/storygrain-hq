@@ -1,8 +1,8 @@
-// Connects the shared hello@storygrain.co Google account (Gmail + Calendar) to HQ (one-time Google sign-in).
+// Connects the shared hello@storygrain.co Google account (Gmail, Calendar, and Drive for backup copies) to HQ (one-time Google sign-in).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const TEAM = "hello@storygrain.co";
-const SCOPES = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly";
+const SCOPES = "https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar.events https://www.googleapis.com/auth/calendar.readonly https://www.googleapis.com/auth/drive.file";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 
 const page = (title: string, msg: string) => new Response(
@@ -51,5 +51,5 @@ Deno.serve(async (req) => {
     { key: "google_scopes", value: String(tok.scope || ""), updated_at: now },
   ]);
   await admin.from("app_secrets").delete().eq("key", "oauth_state");
-  return page("Google connected", `HQ can now send and read mail and manage meetings on the calendar for ${TEAM}.`);
+  return page("Google connected", `HQ can now send and read mail, manage meetings on the calendar and save nightly backup copies to Google Drive for ${TEAM}.`);
 });
