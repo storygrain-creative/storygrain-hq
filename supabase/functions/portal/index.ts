@@ -748,14 +748,6 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json().catch(() => ({}));
     if (b.action === "login") return json(await login(b));
-    if (b.action === "drive_check") { // TEMP: verify test-client cleanup, removed after launch
-      const { data: ct } = await admin.from("app_secrets").select("value").eq("key", "cron_token").single();
-      if (!ct?.value || req.headers.get("x-cron-token") !== ct.value) throw new Oops("Not found", 404);
-      const tok = await gmailToken();
-      const out: any = {};
-      for (const id of (b.ids || []).slice(0, 10)) out[id] = await gdrive(tok, `${DAPI}/${id}?fields=name,trashed`).catch((e) => String(e));
-      return json(out);
-    }
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
