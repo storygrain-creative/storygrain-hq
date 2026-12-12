@@ -79,10 +79,18 @@ function shell() {
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
   <header class="bar"><div class="bar-in"><a class="logo" href="#home">${LOGO}</a>
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
-    <nav class="tabs">${TABS.map(([k, l]) => `<a href="#${k}" data-t="${k}" class="${tab === k ? 'on' : ''}">${icon(k)}<span>${l}</span>${k === 'home' && waiting ? `<span class="ct">${waiting}</span>` : ''}</a>`).join('')}</nav></header>
+    <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
   ({ home, content, requests, files, account })[tab]();
   window.scrollTo(0, 0);
+  markSeen(tab);
+}
+// Opening Content or Requests clears that badge. "New" labels stay until the next visit.
+function markSeen(t) {
+  if (!data.unread?.[t] || data.viewer.team) return;
+  api('seen', { tab: t }).catch(() => {});
+  data.unread[t] = 0;
+  const b = document.querySelector(`.tabs a[data-t="${t}"] .ct`); if (b) b.remove();
 }
 function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
 window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && TABS.some(([k]) => k === t)) { tab = t; shell(); } });
@@ -180,10 +188,10 @@ function content() {
   const pieces = data.work.filter((d) => d.date && d.date >= m.start && d.date <= m.end).sort((a, b) => a.date.localeCompare(b.date));
   const report = data.reports.find((r) => r.month.slice(0, 7) === m.start.slice(0, 7));
   v.innerHTML = `<div class="hello"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
-  <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}</button>`).join('')}</div>
+  <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
-      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
+      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
         <span>${esc(d.kind)} · ${d.post_date ? (d.stage === 'Posted' ? 'Posted ' : 'Goes live ') + fmtDate(d.post_date) : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
         <div class="row" style="gap:8px;justify-content:flex-end">${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${d.files_url && ['Approved', 'Posted'].includes(d.stage) ? `<a class="btn ghost sm" href="${esc(d.files_url)}" target="_blank" rel="noopener">${watchLabel(d.kind)}</a>` : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : d.files_url && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
@@ -221,7 +229,7 @@ function requests() {
   const v = $('#v');
   v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons, plan changes and video or photo changes. Everything you've sent us, and our replies, lives here.</p></div>
   <div class="row" style="margin-bottom:18px"><button class="btn" id="nq">${icon('ask')}Ask a question</button><button class="btn ghost" id="na">${icon('plus')}Request an add-on</button></div>
-  <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t"><b>${esc(r.subject)}</b>
+  <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t"><b>${r.is_new ? '<span class="new">New reply</span>' : ''}${esc(r.subject)}</b>
       <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
       ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>

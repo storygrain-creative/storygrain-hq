@@ -184,12 +184,14 @@ async function dashboard(who: any) {
   const [{ data: co }, { data: plan }, { data: items }, { data: shoots }, { data: reqs }, { data: files }, { data: reports }] = await Promise.all([
     admin.from("companies").select("name").eq("id", id).single(),
     admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle(),
-    admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_url").eq("company_id", id).eq("client_visible", true),
+    admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_url,client_updated_at").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
-    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
+    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id,replied_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);
+  const { data: me } = who.userId ? await admin.from("client_users").select("requests_seen_at,content_seen_at").eq("id", who.userId).single() : { data: null };
+  const newer = (a: string | null, b: string | null) => !!(a && b && a > b);
   const bill = await billing(plan).catch((e) => { console.error(e); return { connected: true, error: true }; });
   if (!who.team && who.userId) await admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId);
 
@@ -246,9 +248,10 @@ async function dashboard(who: any) {
     upcoming,
     waiting,
     work: work.filter((d: any) => !d.date || d.date >= histStart).sort((a: any, b: any) => (b.date || "9999").localeCompare(a.date || "9999"))
-      .map(({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, drive_folder_url }: any) =>
-        ({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, files_url: drive_folder_url })),
-    requests: reqs || [],
+      .map(({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, drive_folder_url, client_updated_at }: any) =>
+        ({ id, title, kind, stage, stage_label, qty, date, due, post_date, shoot_date, review_url, posted_url, client_decision, client_reviewed_at, files_url: drive_folder_url, is_new: newer(client_updated_at, me?.content_seen_at) })),
+    requests: (reqs || []).map((r: any) => ({ ...r, is_new: newer(r.replied_at, me?.requests_seen_at) })),
+    unread: { content: work.filter((d: any) => newer(d.client_updated_at, me?.content_seen_at)).length, requests: (reqs || []).filter((r: any) => newer(r.replied_at, me?.requests_seen_at)).length },
     files: files || [],
     reports: reports || [],
     addons: ADDONS,
@@ -379,6 +382,10 @@ Deno.serve(async (req) => {
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
+    if (b.action === "seen") {
+      if (!who.team && ["content", "requests"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
+      return json({ ok: true });
+    }
     if (who.team) throw new Oops("You're viewing this client's portal as the team, so this is view only.", 403);
     if (b.action === "review") return json(await review(who, b));
     if (b.action === "request") return json(await request(who, b));
