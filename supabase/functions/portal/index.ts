@@ -360,6 +360,50 @@ async function mediaUrl(companyId: string) {
   } catch (e) { console.error("media", e); return null; }
 }
 
+// Everything in the client's Drive folder, grouped the way it's filed: section (Videos, Photos, Graphics, Other, Uploads) > album > files.
+// The folder is shared by link, so the portal can show thumbnails, previews and downloads without sending them to Drive.
+const FOLDER_MIME = "application/vnd.google-apps.folder";
+async function media(who: any) {
+  const url = await mediaUrl(who.companyId);
+  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  if (!url || !co?.drive_folder_id) return { sections: [], folder_url: url };
+  const tok = await gmailToken();
+  const fields = "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,videoMediaMetadata(durationMillis),imageMediaMetadata(width,height))";
+  const children = async (parents: string[]) => {
+    const out: any[] = [];
+    for (let i = 0; i < parents.length; i += 40) {
+      const where = `trashed = false and (${parents.slice(i, i + 40).map((x) => `'${x}' in parents`).join(" or ")})`;
+      let page = "";
+      do {
+        const r = await gdrive(tok, `${DAPI}?q=${encodeURIComponent(where)}&fields=${encodeURIComponent(fields)}&pageSize=1000&orderBy=modifiedTime desc${page ? `&pageToken=${page}` : ""}`);
+        out.push(...(r.files || [])); page = r.nextPageToken || "";
+      } while (page);
+    }
+    return out;
+  };
+  const file = (f: any) => ({ id: f.id, name: f.name, mime: f.mimeType, size: Number(f.size) || null, modified: f.modifiedTime,
+    seconds: f.videoMediaMetadata?.durationMillis ? Math.round(Number(f.videoMediaMetadata.durationMillis) / 1000) : null });
+  const top = await children([co.drive_folder_id]);
+  const sectionFolders = top.filter((f) => f.mimeType === FOLDER_MIME);
+  const lvl2 = sectionFolders.length ? await children(sectionFolders.map((f) => f.id)) : [];
+  const albumFolders = lvl2.filter((f) => f.mimeType === FOLDER_MIME);
+  const lvl3 = albumFolders.length ? await children(albumFolders.map((f) => f.id)) : [];
+  const inside = (id: string, list: any[]) => list.filter((f) => f.parents?.includes(id) && f.mimeType !== FOLDER_MIME).map(file);
+  const ORDER = ["Videos", "Photos", "Graphics", "Other", "Uploads"];
+  const sections = sectionFolders.map((sf) => {
+    const albums = albumFolders.filter((a) => a.parents?.includes(sf.id)).map((a) => ({ id: a.id, name: a.name, files: inside(a.id, lvl3) }));
+    const loose = inside(sf.id, lvl2);
+    if (loose.length) albums.push({ id: sf.id, name: sf.name === "Uploads" ? "Other uploads" : "More " + sf.name.toLowerCase(), files: loose });
+    const kept = albums.filter((a) => a.files.length);
+    kept.forEach((a: any) => a.modified = a.files[0].modified);
+    kept.sort((a: any, b: any) => b.modified.localeCompare(a.modified));
+    return { name: sf.name === "Uploads" ? "Your uploads" : sf.name, key: sf.name, albums: kept };
+  }).filter((x) => x.albums.length).sort((a, b) => (ORDER.indexOf(a.key) + 99) % 99 - (ORDER.indexOf(b.key) + 99) % 99);
+  const loose = top.filter((f) => f.mimeType !== FOLDER_MIME).map(file);
+  if (loose.length) sections.push({ name: "Other", key: "Loose", albums: [{ id: co.drive_folder_id, name: "Other files", files: loose, modified: loose[0].modified }] } as any);
+  return { sections, folder_url: url };
+}
+
 // Shoot booking links we've shared to their portal that haven't been used yet.
 async function shootLinks(companyId: string) {
   const { data: links } = await admin.from("booking_links").select("id,token,duration_min,expires_at").eq("company_id", companyId).eq("kind", "shoot").eq("show_in_portal", true).gt("expires_at", new Date().toISOString());
@@ -617,6 +661,7 @@ Deno.serve(async (req) => {
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
+    if (b.action === "media") return json(await media(who));
     if (b.action === "billing_setup") return json(await billingSetup(who, b));
     if (b.action === "billing_manage") return json(await billingManage(who, b));
     if (b.action === "seen") {

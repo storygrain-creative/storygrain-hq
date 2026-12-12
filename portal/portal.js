@@ -80,9 +80,9 @@ function shell() {
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
   <header class="bar"><div class="bar-in"><a class="logo" href="#home">${LOGO}</a>
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
-    <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
+    <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k || (tab === 'media' && k === 'content') ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
-  ({ home, content, requests, files, account })[tab]();
+  ({ home, content, requests, files, account, media: mediaView })[tab]();
   window.scrollTo(0, 0);
   markSeen(tab);
 }
@@ -95,7 +95,7 @@ function markSeen(t) {
 }
 function bindPay(el) { $$('[data-pay]', el).forEach((b) => b.onclick = () => paySheet((data.billing?.invoices || []).find((i) => i.id === b.dataset.pay))); }
 function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
-window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && TABS.some(([k]) => k === t)) { tab = t; shell(); } });
+window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && (TABS.some(([k]) => k === t) || t === 'media')) { tab = t; shell(); } });
 
 /* ---------- pieces ---------- */
 function meters(m, plan) {
@@ -150,6 +150,90 @@ function home() {
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
 }
 
+/* ---------- media library ---------- */
+// Their Drive folder, shown inside the portal. Thumbnails and previews come straight from Drive (the folder is shared by link).
+let mediaData = null, mediaFilter = 'all';
+const thumb = (id, w = 480) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
+const dlUrl = (id) => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+const kindOf = (f) => f.mime.startsWith('image/') ? 'image' : f.mime.startsWith('video/') ? 'video' : f.mime === 'application/pdf' ? 'pdf' : f.mime.startsWith('audio/') ? 'audio' : 'file';
+const fmtSize = (n) => !n ? '' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
+const fmtDur = (t) => t == null ? '' : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
+const extOf = (n) => (n.split('.').length > 1 ? n.split('.').pop() : '').slice(0, 5).toUpperCase();
+const ALBUM_SHOW = 8;
+
+async function mediaView() {
+  const v = $('#v');
+  v.innerHTML = `<a class="back" href="#content">← Your content</a><div class="hello"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div><div class="card"><p class="muted">Loading your media…</p></div>`;
+  if (!mediaData) {
+    try { mediaData = await api('media'); }
+    catch (e) { v.querySelector('.card').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  }
+  if (tab !== 'media') return;
+  drawMedia();
+}
+function drawMedia() {
+  const v = $('#v'), secs = mediaData.sections || [];
+  if (!secs.length) {
+    v.innerHTML = `<a class="back" href="#content">← Your content</a><div class="hello"><h1>Your media</h1></div><div class="card empty"><p>Nothing here yet. Finished pieces and anything you upload will show up here.</p></div>`;
+    return;
+  }
+  if (mediaFilter !== 'all' && !secs.some((x) => x.key === mediaFilter)) mediaFilter = 'all';
+  const count = (sec) => sec.albums.reduce((n, a) => n + a.files.length, 0);
+  const shown = secs.filter((x) => mediaFilter === 'all' || x.key === mediaFilter);
+  v.innerHTML = `<a class="back" href="#content">← Your content</a>
+  <div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div>
+    <button class="btn ghost sm" id="mrf">Refresh</button></div>
+  <div class="months">${[['all', 'All', secs.reduce((n, x) => n + count(x), 0)], ...secs.map((x) => [x.key, x.name, count(x)])].map(([k, l, n]) => `<button data-f="${esc(k)}" class="${mediaFilter === k ? 'on' : ''}">${esc(l)} <span class="mcount">${n}</span></button>`).join('')}</div>
+  ${shown.map((sec) => sec.albums.map((a) => `<section class="card album">
+    <h2><span>${esc(a.name)}</span><span class="mono">${mediaFilter === 'all' ? esc(sec.name) + ' · ' : ''}${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
+    <div class="mgrid">${a.files.map((f, i) => tile(f, a.id, i)).join('')}</div>
+    ${a.files.length > ALBUM_SHOW ? `<button class="linkbtn" data-more="${a.id}">Show all ${a.files.length}</button>` : ''}
+  </section>`).join('')).join('')}
+  <p class="hint" style="text-align:center;margin:18px 0 0">Prefer Google Drive? <a href="${esc(mediaData.folder_url)}" target="_blank" rel="noopener">Open the whole folder there</a>.</p>`;
+  $$('[data-f]', v).forEach((b) => b.onclick = () => { mediaFilter = b.dataset.f; drawMedia(); });
+  $('#mrf', v).onclick = () => { mediaData = null; mediaView(); };
+  $$('[data-more]', v).forEach((b) => b.onclick = () => {
+    const tiles = $$('.mtile', b.closest('.album')), open = b.dataset.open === '1';
+    tiles.forEach((t, i) => t.classList.toggle('hide', open && i >= ALBUM_SHOW));
+    b.dataset.open = open ? '0' : '1'; b.textContent = open ? `Show all ${tiles.length}` : 'Show less';
+  });
+  $$('.mtile', v).forEach((t) => t.onclick = () => viewer(t.dataset.a, Number(t.dataset.i)));
+}
+function tile(f, albumId, i) {
+  const k = kindOf(f), hidden = i >= ALBUM_SHOW ? ' hide' : '';
+  const art = k === 'image' || k === 'video' || k === 'pdf'
+    ? `<img loading="lazy" src="${thumb(f.id)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{className:'ext',textContent:'${extOf(f.name) || 'FILE'}'}))">`
+    : `<span class="ext">${esc(extOf(f.name) || 'FILE')}</span>`;
+  return `<button class="mtile${hidden}" data-a="${albumId}" data-i="${i}" aria-label="${esc(f.name)}">
+    <span class="art">${art}${k === 'video' ? `<span class="play" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>${f.seconds != null ? `<span class="dur">${fmtDur(f.seconds)}</span>` : ''}` : ''}</span>
+    <span class="nm">${esc(f.name)}</span></button>`;
+}
+function viewer(albumId, idx) {
+  const album = mediaData.sections.flatMap((x) => x.albums).find((a) => a.id === albumId);
+  if (!album) return;
+  let i = idx;
+  const bg = document.createElement('div'); bg.className = 'viewer-bg';
+  const close = () => { bg.remove(); document.removeEventListener('keydown', keys); };
+  const keys = (e) => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight') step(1); if (e.key === 'ArrowLeft') step(-1); };
+  const step = (d) => { if (album.files.length < 2) return; i = (i + d + album.files.length) % album.files.length; draw(); };
+  const draw = () => {
+    const f = album.files[i], k = kindOf(f);
+    const stage = k === 'image' ? `<img src="${thumb(f.id, 2000)}" alt="${esc(f.name)}">`
+      : k === 'video' || k === 'pdf' || k === 'audio' ? `<iframe src="https://drive.google.com/file/d/${encodeURIComponent(f.id)}/preview" allow="autoplay; fullscreen" allowfullscreen title="${esc(f.name)}"></iframe>`
+      : `<div class="nopv"><span class="ext big">${esc(extOf(f.name) || 'FILE')}</span><p>No preview for this kind of file. Download it to open it.</p></div>`;
+    bg.innerHTML = `<div class="viewer" role="dialog" aria-modal="true" aria-label="${esc(f.name)}">
+      <div class="vtop"><div class="vt"><b>${esc(f.name)}</b><span>${esc(album.name)} · ${i + 1} of ${album.files.length}${f.size ? ' · ' + fmtSize(f.size) : ''}</span></div>
+        <a class="btn sm" href="${dlUrl(f.id)}" target="_blank" rel="noopener">Download</a><button class="vx" aria-label="Close">×</button></div>
+      <div class="vstage">${stage}
+        ${album.files.length > 1 ? `<button class="vnav prev" aria-label="Previous">‹</button><button class="vnav next" aria-label="Next">›</button>` : ''}</div></div>`;
+    $('.vx', bg).onclick = close;
+    if (album.files.length > 1) { $('.prev', bg).onclick = () => step(-1); $('.next', bg).onclick = () => step(1); }
+  };
+  bg.onclick = (e) => { if (e.target === bg) close(); };
+  document.addEventListener('keydown', keys);
+  document.body.appendChild(bg); draw();
+}
+
 /* ---------- review ---------- */
 function sheet(html, bind) {
   const bg = document.createElement('div'); bg.className = 'sheet-bg';
@@ -192,7 +276,7 @@ function content() {
   const pieces = data.work.filter((d) => d.date && d.date >= m.start && d.date <= m.end).sort((a, b) => a.date.localeCompare(b.date));
   const report = data.reports.find((r) => r.month.slice(0, 7) === m.start.slice(0, 7));
   v.innerHTML = `<div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
-    ${data.media_url ? `<a class="btn ghost" href="${esc(data.media_url)}" target="_blank" rel="noopener">View all my media</a>` : ''}</div>
+    ${data.media_url ? `<a class="btn ghost" href="#media">View all my media</a>` : ''}</div>
   <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
@@ -400,8 +484,9 @@ async function boot() {
   sb.auth.onAuthStateChange((_e, ns) => { session = ns; });
   if (!session) return renderLogin(hashErr ? 'That link expired or was already used. Send yourself a new one.' : '');
   const t = location.hash.slice(1);
-  tab = TABS.some(([k]) => k === t) ? t : 'home';
-  if (!TABS.some(([k]) => k === t)) history.replaceState(null, '', location.pathname + location.search + '#home');
+  const okTab = TABS.some(([k]) => k === t) || t === 'media';
+  tab = okTab ? t : 'home';
+  if (!okTab) history.replaceState(null, '', location.pathname + location.search + '#home');
   app.innerHTML = `<div class="wrap"><div class="skel"></div></div>`;
   try { await load(); }
   catch (e) {
