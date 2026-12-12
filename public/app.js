@@ -698,6 +698,22 @@ async function companyPage(id) {
   const sm = (k) => icon(k).replace('<svg', '<svg width="15" height="15"');
   const upcoming = books.filter(b => b.status === 'booked' && new Date(b.ends_at) > new Date());
   const mapUrl = co.address ? 'https://maps.apple.com/?q=' + encodeURIComponent(co.address) : null;
+  const dealActive = deal?.stage === 'Active Client';
+  let dealFolded = dealActive; try { if (dealActive && sessionStorage.getItem('dealOpen:' + id) === '1') dealFolded = false; } catch {}
+  const dealHtml = `<div class="o1">${deal ? `<div class="card"><h2>Deal<span class="mono">${dealFolded ? esc([deal.stage, deal.package !== 'Undecided' ? deal.package : '', sumLabel([deal])].filter(Boolean).join(' · ')) : `${deal.times_contacted || 0} touch${deal.times_contacted === 1 ? '' : 'es'}${deal.last_contacted ? ' · last ' + fmtDate(deal.last_contacted) : ''}`}</span>${deal.stage === 'Active Client' ? `<button class="btn sm ghost" id="dealfold" style="margin-left:8px">${dealFolded ? 'Show details' : 'Hide details'}</button>` : ''}</h2>
+        <div class="${dealFolded ? 'hide' : ''}">
+        <label class="muted" style="font-size:12.5px">Next step</label>
+        <textarea class="edit" data-d="next_step" style="min-height:64px;margin-bottom:10px">${esc(deal.next_step || '')}</textarea>
+        <dl class="kv">
+          <dt>Stage</dt><dd>${selectHtml('f-stage', STAGES, deal.stage, false)}${deal.stage === 'Lost' && deal.lost_reason ? `<div class="muted" style="font-size:13px;margin-top:4px">Lost: <b>${esc(deal.lost_reason)}</b>${deal.lost_note ? ' · ' + esc(deal.lost_note) : ''}</div>` : ''}</dd>
+          <dt>Package</dt><dd>${selectHtml('f-package', PACKAGES, deal.package)}</dd>
+          <dt>Value${isOneTime(deal) ? ' (one-time)' : ' (monthly)'}</dt><dd><input class="edit" data-d="value" type="number" value="${deal.value ?? ''}" placeholder="${PACKAGE_PRICE[deal.package] ? PACKAGE_PRICE[deal.package] + '/mo' : ''}"></dd>
+          <dt>Brought in by</dt><dd>${selectHtml('f-owner', OWNERS, deal.brought_in_by)}</dd>
+          <dt>Lead source</dt><dd>${selectHtml('f-source', SOURCES, deal.lead_source)}</dd>
+          <dt>Last contact</dt><dd><input class="edit" data-d="last_contacted" type="date" value="${deal.last_contacted || ''}"></dd>
+        </dl>
+        <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div></div>`
+      : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>`;
   v.innerHTML = `<div class="crumb"><a href="#/companies">Companies</a> / ${esc(co.name)}</div>
   ${deal ? stageTrack(deal.stage) : ''}
   <div class="hubbar">
@@ -712,24 +728,13 @@ async function companyPage(id) {
   </div>
   <div class="rec hub">
     <div class="grid">
-      <div class="o1">${deal ? `<div class="card"><h2>Deal<span class="mono">${deal.times_contacted || 0} touch${deal.times_contacted === 1 ? '' : 'es'}${deal.last_contacted ? ' · last ' + fmtDate(deal.last_contacted) : ''}</span></h2>
-        <label class="muted" style="font-size:12.5px">Next step</label>
-        <textarea class="edit" data-d="next_step" style="min-height:64px;margin-bottom:10px">${esc(deal.next_step || '')}</textarea>
-        <dl class="kv">
-          <dt>Stage</dt><dd>${selectHtml('f-stage', STAGES, deal.stage, false)}${deal.stage === 'Lost' && deal.lost_reason ? `<div class="muted" style="font-size:13px;margin-top:4px">Lost: <b>${esc(deal.lost_reason)}</b>${deal.lost_note ? ' · ' + esc(deal.lost_note) : ''}</div>` : ''}</dd>
-          <dt>Package</dt><dd>${selectHtml('f-package', PACKAGES, deal.package)}</dd>
-          <dt>Value${isOneTime(deal) ? ' (one-time)' : ' (monthly)'}</dt><dd><input class="edit" data-d="value" type="number" value="${deal.value ?? ''}" placeholder="${PACKAGE_PRICE[deal.package] ? PACKAGE_PRICE[deal.package] + '/mo' : ''}"></dd>
-          <dt>Brought in by</dt><dd>${selectHtml('f-owner', OWNERS, deal.brought_in_by)}</dd>
-          <dt>Lead source</dt><dd>${selectHtml('f-source', SOURCES, deal.lead_source)}</dd>
-          <dt>Last contact</dt><dd><input class="edit" data-d="last_contacted" type="date" value="${deal.last_contacted || ''}"></dd>
-        </dl>
-        <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
-      : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
+      ${dealActive ? '' : dealHtml}
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
         ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" data-extra="${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 1 : 0}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
           <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
+      ${dealActive ? dealHtml : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -761,6 +766,7 @@ async function companyPage(id) {
   </div>`;
   const reload = () => companyPage(id);
   $$('.edit[data-f]', v).forEach(el => el.onchange = async () => { await q(sb.from('companies').update({ [el.dataset.f]: el.value || null }).eq('id', id)); toast('Saved'); });
+  if ($('#dealfold', v)) $('#dealfold', v).onclick = () => { try { sessionStorage.setItem('dealOpen:' + id, dealFolded ? '1' : '0'); } catch {} reload(); };
   if (deal) {
     const saveDeal = async (patch) => { await q(sb.from('deals').update(patch).eq('id', deal.id)); toast('Saved'); };
     $$('.edit[data-d]', v).forEach(el => el.onchange = () => saveDeal({ [el.dataset.d]: el.value === '' ? null : el.value }));
