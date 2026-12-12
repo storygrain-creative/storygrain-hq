@@ -262,6 +262,18 @@ async function addTask(title: string, companyId: string, dueInDays = 1) {
   return data?.id as string | undefined;
 }
 
+// Heads-up to hello@ when a real client asks for something (test clients stay quiet).
+async function alertTeam(companyId: string, subject: string, lines: string[]) {
+  try {
+    const { data: plan } = await admin.from("client_plans").select("is_test").eq("company_id", companyId).maybeSingle();
+    if (plan?.is_test) return;
+    const link = `https://hq.storygrain.co/#/companies/${companyId}`;
+    const text = [...lines, "", `Reply in HQ: ${link}`].join("\n");
+    const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1E2420">${lines.map((l) => `<p style="margin:0 0 10px;white-space:pre-wrap">${esc(l)}</p>`).join("")}<p><a href="${link}" style="color:#2D3A33;font-weight:600">Reply in HQ</a></p></div>`;
+    await sendMail(TEAM, `[Portal] ${subject}`, html, text);
+  } catch (err) { console.error("alert", err); }
+}
+
 async function review(who: any, b: any) {
   const decision = b.decision === "approve" ? "approve" : b.decision === "changes" ? "changes" : null;
   if (!decision) throw new Oops("Pick approve or request changes.");
@@ -279,6 +291,8 @@ async function review(who: any, b: any) {
   const all = d.client_feedback ? `${d.client_feedback}\n---\n${entry}` : entry;
   await admin.from("deliverables").update({ stage: "Editing", client_decision: "Changes requested", client_reviewed_at: now, client_feedback: all }).eq("id", d.id);
   await addTask(`Changes requested: ${d.title}`, who.companyId, 2);
+  const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
+  await alertTeam(who.companyId, `${co?.name} asked for changes: ${d.title}`, [`${who.name || who.email} asked for changes to "${d.title}":`, feedback]);
   return { ok: true, message: "Got it. We'll make the changes and send it back for review." };
 }
 
@@ -291,6 +305,7 @@ async function request(who: any, b: any) {
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
   const taskId = await addTask(`${kind === "Add-on" ? "Add-on request" : "Client " + kind.toLowerCase()} from ${co?.name}: ${title}`, who.companyId, 1);
   await admin.from("client_requests").insert({ company_id: who.companyId, kind, addon, subject: title, body: body || null, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
+  await alertTeam(who.companyId, `${kind === "Add-on" ? "Add-on request" : kind} from ${co?.name}: ${title}`, [`${who.name || who.email} (${who.email}) sent a ${kind.toLowerCase()}${addon ? ` for ${addon}` : ""}:`, title, ...(body ? [body] : [])]);
   return { ok: true, message: "Sent. We'll get back to you within one business day." };
 }
 

@@ -360,10 +360,27 @@ function taskRow(t) {
   return `<label style="display:flex;gap:10px;align-items:flex-start;cursor:pointer">
     <input type="checkbox" data-task="${t.id}" ${t.done ? 'checked' : ''} style="margin-top:4px;accent-color:var(--forest)">
     <span style="flex:1;${t.done ? 'text-decoration:line-through;color:var(--muted)' : ''}">${esc(t.title)}
-      <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span></label>`;
+      <span style="display:block;font-size:12.5px" class="muted">${t.due ? `<span style="${late ? 'color:var(--error)' : ''}">${late ? 'Overdue · ' : ''}${fmtDateLong(t.due)}</span>` : ''}${link ? ' · ' + link : ''}${t.assignee ? ' · ' + esc(t.assignee) : ''}</span></span>
+    ${t.created_by === 'Client portal' && !t.done ? (/^(Client |Add-on request)/.test(t.title) ? `<button type="button" class="btn sm" data-reply-task="${t.id}">Reply</button>` : /^Changes requested/.test(t.title) && t.company_id ? `<a class="btn sm ghost" href="#/delivery/${t.company_id}">Open board</a>` : '') : ''}</label>`;
 }
 function bindTaskChecks(el) {
   $$('[data-task]', el).forEach(c => c.onchange = async () => { await q(sb.from('tasks').update({ done: c.checked }).eq('id', c.dataset.task)); toast(c.checked ? 'Task done' : 'Task reopened'); route(); });
+  $$('[data-reply-task]', el).forEach(b => b.onclick = async (e) => { e.preventDefault(); e.stopPropagation();
+    const [r] = await q(sb.from('client_requests').select('*').eq('task_id', b.dataset.replyTask));
+    if (!r) return toast('That request was removed'); replyRequest(r, route); });
+}
+// Reply to a question or add-on request from the client portal. The reply shows under it in their portal.
+function replyRequest(r, onDone) {
+  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
+    <form id="rqf"><label>Your reply (they see it under their request in the portal)</label><textarea id="rq-r" style="min-height:110px" required>${esc(r.reply || '')}</textarea>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    if ($('#rq-open', s)) $('#rq-open', s).onclick = async () => { await q(sb.from('client_requests').update({ status: 'Open', done_at: null }).eq('id', r.id)); if (r.task_id) await q(sb.from('tasks').update({ done: false }).eq('id', r.task_id)); s.remove(); onDone?.(); };
+    $('#rqf', s).onsubmit = async (e) => { e.preventDefault();
+      await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim(), status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
+      if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+      s.remove(); toast('Reply sent to their portal'); onDone?.(); };
+  });
 }
 
 /* ---------- deals board ---------- */
@@ -597,6 +614,11 @@ async function companyPage(id) {
         </dl>
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
+      ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
+        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(r.kind)}</span>
+          <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
+          ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? 'Reply' : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -1499,10 +1521,7 @@ function portalCard(pt, isClient) {
         <button class="link" id="pt-adduser" style="font-size:12.5px">+ Add login</button></dd>
       ${nextShoots.length ? `<dt>Shoots</dt><dd>${nextShoots.map(x => `<div>${fmtDate(x.starts_at.slice(0, 10))} ${new Date(x.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${x.hours} hr${x.location ? ' · ' + esc(x.location) : ''} <button class="link" data-pt-shoot="${x.id}" style="font-size:12px">edit</button></div>`).join('')}</dd>` : ''}
     </dl>
-    ${pt.reqs.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Requests${open.length ? ` <span class="pill dark">${open.length} open</span>` : ''}</h3><div>${pt.reqs.slice(0, 6).map(r => `<div style="display:block;padding:8px 0;border-top:1px solid var(--line)"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}" style="white-space:nowrap">${esc(r.kind)} · ${esc(r.status)}</span>
-      <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:13.5px;margin-top:4px">${esc(r.body)}</div>` : ''}
-      ${r.reply ? `<div class="muted" style="font-size:13px;margin-top:4px">Our reply: ${esc(r.reply)}</div>` : ''}
-      <button class="link" data-pt-req="${r.id}" style="font-size:12.5px">${r.status === 'Open' ? 'Reply and close' : 'Edit reply'}</button></div>`).join('')}</div>` : ''}
+    ${pt.reqs.some(r => r.status === 'Open') ? `<p style="margin:12px 0 0;font-size:13.5px"><b>${pt.reqs.filter(r => r.status === 'Open').length} open request${pt.reqs.filter(r => r.status === 'Open').length > 1 ? 's' : ''}</b> · see Client requests</p>` : ''}
     ${pt.files.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Files they sent</h3>${pt.files.slice(0, 8).map(f => `<div style="display:flex;gap:8px;font-size:13.5px;padding:3px 0"><button class="link" data-pt-file="${f.id}">${esc(f.name)}</button><span class="muted">${fmtDate(f.created_at.slice(0, 10))}</span></div>`).join('')}` : ''}
     ${pt.reports.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Reports</h3>${pt.reports.map(r => `<div style="font-size:13.5px;padding:3px 0">${new Date(r.month + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} <button class="link" data-pt-rep="${r.id}" style="font-size:12px">edit</button></div>`).join('')}` : ''}
   </div>`;
@@ -1577,20 +1596,7 @@ function bindPortal(v, pt, co, reload) {
   };
   b('#pt-shoot', () => shootForm());
   $$('[data-pt-shoot]', v).forEach(el => el.onclick = () => shootForm(pt.shoots.find(x => x.id === el.dataset.ptShoot)));
-  $$('[data-pt-req]', v).forEach(el => el.onclick = () => {
-    const r = pt.reqs.find(x => x.id === el.dataset.ptReq);
-    modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(r.kind)}${r.addon ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || '')}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
-      <form id="rqf"><label>Reply (they'll see this in their portal)</label><textarea id="rq-r" style="min-height:90px">${esc(r.reply || '')}</textarea>
-      <p class="muted" style="font-size:12.5px">This doesn't send an email. Reply by email too if it's time-sensitive.</p>
-      <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Save and close' : 'Save'}</button></div></form>`, (s) => {
-      $('#cx', s).onclick = () => s.remove();
-      if ($('#rq-open', s)) $('#rq-open', s).onclick = async () => { await q(sb.from('client_requests').update({ status: 'Open', done_at: null }).eq('id', r.id)); s.remove(); reload(); };
-      $('#rqf', s).onsubmit = async (e) => { e.preventDefault();
-        await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim() || null, status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
-        if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
-        s.remove(); toast('Saved'); reload(); };
-    });
-  });
+  $$('[data-pt-req]', v).forEach(el => el.onclick = () => replyRequest(pt.reqs.find(x => x.id === el.dataset.ptReq), reload));
   $$('[data-pt-file]', v).forEach(el => el.onclick = async () => { try { const j = await portalApi({ action: 'file_url', as: co.id, id: el.dataset.ptFile }); window.open(j.url, '_blank'); } catch (e) { toast(e.message); } });
   const reportForm = (r = {}) => {
     const mo = r.month ? r.month.slice(0, 7) : new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toISOString().slice(0, 7);
