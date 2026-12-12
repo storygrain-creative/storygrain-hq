@@ -1,11 +1,12 @@
 # Preview of the client portal on GitHub Pages (no Netlify deploy needed).
-# https://storygrain-creative.github.io/storygrain-hq/
+# Portal: https://storygrain-creative.github.io/storygrain-hq/
+# HQ:     https://storygrain-creative.github.io/storygrain-hq/hq/
 # Turned on Dec 11, 2026 (Settings > Pages > Source: GitHub Actions).
 name: Portal preview
 on:
   push:
     branches: [main]
-    paths: ['portal/**', '.github/workflows/portal-preview.yml']
+    paths: ['portal/**', 'public/**', '.github/workflows/portal-preview.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -23,8 +24,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/configure-pages@v5
+      - run: mkdir -p _site && cp -r portal/. _site/ && cp -r public _site/hq
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: portal
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

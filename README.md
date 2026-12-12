@@ -24,7 +24,9 @@ Server keys (service role, Google client) are Supabase function settings. Tokens
 
 ## Deploying
 
-- App: push to `main`; Netlify deploys `public/`. Pushes that don't touch `public/` skip the Netlify build.
+- App: Netlify deploys `public/` only when the latest commit message on `main` includes `[deploy]`. Other pushes skip the build, so small changes can wait for a bigger release.
+- Preview: every push to `main` that touches `portal/` or `public/` updates the GitHub Pages preview (portal at https://storygrain-creative.github.io/storygrain-hq/, HQ at /hq/). No Netlify deploy used.
+- Client portal: `portal/` is the client.storygrain.co Netlify site (base directory `portal`).
 - Database and functions: push to `main`; the Supabase GitHub integration applies new files in `supabase/migrations/` and deploys the functions listed in `supabase/config.toml` (all with JWT verification off).
 - Never change the live database or functions by hand without putting the same change in this repo. `supabase/migrations/` mirrors the live migration history exactly (from Dec 9 on; the original tables predate it).
 

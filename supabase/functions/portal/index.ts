@@ -144,7 +144,7 @@ async function dashboard(who: any) {
   }
   for (const d of work) {
     if (d.post_date && d.post_date >= today && d.post_date <= in14 && d.stage !== "Posted") upcoming.push({ date: d.post_date, type: "Goes live", title: d.title, detail: d.kind, id: d.id });
-    else if (d.due && d.due >= today && d.due <= in14 && !done(d)) upcoming.push({ date: d.due, type: "Delivery", title: d.title, detail: d.kind, id: d.id });
+    else if (d.due && d.due >= today && d.due <= in14 && !done(d) && d.stage !== "Client review") upcoming.push({ date: d.due, type: "Delivery", title: d.title, detail: d.kind, id: d.id });
   }
   upcoming.sort((a, b) => (a.at || a.date).localeCompare(b.at || b.date));
 

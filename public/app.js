@@ -175,7 +175,7 @@ function renderLogin(msg = '') {
   $('#ll').onclick = async () => {
     if (!MEMBER[email()]) { $('#lm').textContent = 'That email isn\'t on the HQ team.'; return; }
     $('#lm').textContent = 'Sending…';
-    const { error } = await sb.auth.signInWithOtp({ email: email(), options: { emailRedirectTo: location.origin, shouldCreateUser: false } });
+    const { error } = await sb.auth.signInWithOtp({ email: email(), options: { emailRedirectTo: location.origin + location.pathname, shouldCreateUser: false } });
     $('#lm').textContent = error ? error.message : 'Check ' + email() + ' for the link.';
   };
 }
@@ -250,8 +250,11 @@ async function sysCheck() {
     ${google ? `<a class="btn sm" href="https://trbophwlffilglnqtgua.supabase.co/functions/v1/gmail-connect">Reconnect Google</a>` : ''}</div>`;
 }
 
+let teamOk = null;
 async function route() {
-  if (!session) return renderLogin(location.hash.includes('error') ? 'That link expired. Send a new one.' : '');
+  if (!session) { teamOk = null; return renderLogin(location.hash.includes('error') ? 'That link expired. Send a new one.' : ''); }
+  if (teamOk === null) { const { data } = await sb.from('team_members').select('email').limit(1); teamOk = !!(data && data.length); }
+  if (!teamOk) { await sb.auth.signOut(); session = null; teamOk = null; return renderLogin('HQ is for the Storygrain team. Clients sign in at client.storygrain.co.'); }
   const h = location.hash.replace(/^#/, '') || '/';
   const [, a, b] = h.split('/');
   try {
@@ -557,6 +560,7 @@ async function companyPage(id) {
     q(sb.from('deliverables').select('id,stage,due,title,created_at,created_by').eq('company_id', id)),
     q(sb.from('trips').select('miles,driver,trip_date,purpose,created_at').eq('company_id', id)),
   ]);
+  const portal = await portalData(id);
   const hist = await q(sb.from('deal_stage_history').select('*').eq('company_id', id).order('changed_at', { ascending: false }));
   const mails = await q(sb.from('emails').select('*, people(name)').eq('company_id', id).order('sent_at', { ascending: false }).limit(30));
   if (!v.isConnected) return;
@@ -604,6 +608,7 @@ async function companyPage(id) {
         ${books.map(b => meetingRow(b)).join('')}</div></div>` : ''}
       ${items.length ? `<div class="card o7"><h2>Delivery<span class="mono">${items.length}</span></h2><div class="tags">${DSTAGES.map(sg => { const n = items.filter(i => i.stage === sg).length; return n ? `<span class="tag">${sg} · ${n}</span>` : ''; }).join('')}</div>
         <a class="link" href="#/delivery/${id}" style="display:inline-block;margin-top:10px">Open their board</a></div>` : ''}
+      ${portalCard(portal, isClient)}
       ${trips.length ? `<div class="card o8"><h2>Mileage<span class="mono">${trips.length} trip${trips.length > 1 ? 's' : ''}</span></h2><div class="muted">${DRIVERS.map(w => { const m = trips.filter(x => x.driver === w).reduce((a, x) => a + Number(x.miles), 0); return m ? `${w}: ${m.toFixed(1)} mi` : ''; }).filter(Boolean).join(' · ')}</div></div>` : ''}
       <div class="card o9"><h2>Company details</h2>
         <div class="tags" id="tagbox" style="margin-bottom:12px">${(co.tags || []).map(g => `<span class="tag">${esc(g)}<button data-rm="${esc(g)}" aria-label="Remove tag">×</button></span>`).join('')}<input id="tagin" placeholder="+ tag" list="taglist"></div>
@@ -651,6 +656,7 @@ async function companyPage(id) {
   $$('[data-copy]', v).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch { prompt('Copy this link', b.dataset.copy); } });
   const more = $('#tlmore', v); if (more) more.onclick = () => { $$('.tli.hide', v).forEach(x => x.classList.remove('hide')); more.remove(); };
   bindGo(v); bindNotes(v, reload); bindTaskChecks(v); bindTaskAdd(v, reload);
+  bindPortal(v, portal, { id, name: co.name, people: p, deal }, reload);
 }
 
 // One timeline per company: notes, touches, email, stage moves, meetings, deliverables, miles. Newest first.
@@ -1460,14 +1466,158 @@ async function mileage() {
   });
 }
 
+/* ---------- client portal (HQ side) ---------- */
+const PORTAL_URL = location.hostname.endsWith('github.io') ? location.origin + '/storygrain-hq/' : 'https://client.storygrain.co/';
+const PLAN_DEFAULTS = { Starter: { monthly_price: 2000, shoot_hours: 2, videos_included: 6, photos_included: 15 }, Standard: { monthly_price: 3500, shoot_hours: 4, videos_included: 10, photos_included: 30 }, Full: { monthly_price: 6000, shoot_hours: 8, videos_included: null, photos_included: null }, Custom: {} };
+async function portalData(id) {
+  const [[plan], users, shoots, reqs, files, reports] = await Promise.all([
+    q(sb.from('client_plans').select('*').eq('company_id', id)),
+    q(sb.from('client_users').select('*').eq('company_id', id).order('created_at')),
+    q(sb.from('shoots').select('*').eq('company_id', id).order('starts_at', { ascending: false }).limit(20)),
+    q(sb.from('client_requests').select('*').eq('company_id', id).order('created_at', { ascending: false }).limit(30)),
+    q(sb.from('client_files').select('*').eq('company_id', id).order('created_at', { ascending: false }).limit(30)),
+    q(sb.from('client_reports').select('*').eq('company_id', id).order('month', { ascending: false }).limit(12)),
+  ]);
+  return { plan: plan || null, users, shoots, reqs, files, reports };
+}
+const addMonthsYmd = (s, n) => { const [y, m, d] = s.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(d, last)); return t.toISOString().slice(0, 10); };
+function portalCard(pt, isClient) {
+  const pl = pt.plan;
+  if (!pl) return isClient || pt.users.length ? `<div class="card o6"><h2>Client portal</h2><div class="empty">Not set up yet. <button class="link" id="pt-setup">Set up their plan and portal</button></div></div>`
+    : `<div class="card o6"><h2>Client portal</h2><div class="empty" style="font-size:13px">For clients once they sign. <button class="link" id="pt-setup">Set it up anyway</button></div></div>`;
+  const minEnd = pl.start_date ? new Date(addMonthsYmd(pl.start_date, pl.min_months || 3) + 'T12:00:00Z').getTime() - 864e5 : null;
+  const open = pt.reqs.filter(r => r.status === 'Open');
+  const nextShoots = pt.shoots.filter(x => x.status === 'Scheduled' && new Date(x.starts_at) > new Date()).reverse();
+  return `<div class="card o6"><h2>Client portal${pl.is_test ? ' <span class="pill">Test</span>' : ''}<span class="mono">${esc(pl.package)} · ${pl.monthly_price ? '$' + Number(pl.monthly_price).toLocaleString() + '/mo' : ''}</span></h2>
+    <div class="row" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px"><a class="btn sm" href="${PORTAL_URL}?as=${pl.company_id}#home" target="_blank" rel="noopener">View as client</a><button class="btn sm ghost" id="pt-plan">Edit plan</button><button class="btn sm ghost" id="pt-shoot">+ Shoot</button><button class="btn sm ghost" id="pt-report">+ Report</button></div>
+    <dl class="kv">
+      <dt>Status</dt><dd>${esc(pl.status)}${pl.end_date ? ' · ends ' + fmtDate(pl.end_date) : ''}</dd>
+      <dt>Started</dt><dd>${pl.start_date ? fmtDate(pl.start_date) + (minEnd ? ` · minimum through ${fmtDate(new Date(minEnd).toISOString().slice(0, 10))}` : '') : '<span class="muted">Not set</span>'}</dd>
+      <dt>Each month</dt><dd>${[pl.shoot_hours ? pl.shoot_hours + ' hr shoot' : null, pl.videos_included ? pl.videos_included + ' videos' : 'videos per plan', pl.photos_included ? pl.photos_included + ' photos' : 'full photo library'].filter(Boolean).join(' · ')}</dd>
+      <dt>Logins</dt><dd>${pt.users.map(u => `<div style="display:flex;gap:8px;align-items:center">${esc(u.email)}${u.active ? '' : ' <span class="pill">Off</span>'}<span class="muted" style="font-size:12px">${u.last_seen_at ? 'seen ' + fmtDate(u.last_seen_at.slice(0, 10)) : 'never signed in'}</span><button class="link" data-pt-user="${u.id}" style="font-size:12px;margin-left:auto">${u.active ? 'Turn off' : 'Turn on'}</button></div>`).join('') || '<span class="muted">None yet</span>'}
+        <button class="link" id="pt-adduser" style="font-size:12.5px">+ Add login</button></dd>
+      ${nextShoots.length ? `<dt>Shoots</dt><dd>${nextShoots.map(x => `<div>${fmtDate(x.starts_at.slice(0, 10))} ${new Date(x.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${x.hours} hr${x.location ? ' · ' + esc(x.location) : ''} <button class="link" data-pt-shoot="${x.id}" style="font-size:12px">edit</button></div>`).join('')}</dd>` : ''}
+    </dl>
+    ${pt.reqs.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Requests${open.length ? ` <span class="pill dark">${open.length} open</span>` : ''}</h3><div class="rows">${pt.reqs.slice(0, 6).map(r => `<div class="tli" style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(r.kind)} · ${esc(r.status)}</span>
+      <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:13.5px;margin-top:4px">${esc(r.body)}</div>` : ''}
+      ${r.reply ? `<div class="muted" style="font-size:13px;margin-top:4px">Our reply: ${esc(r.reply)}</div>` : ''}
+      <button class="link" data-pt-req="${r.id}" style="font-size:12.5px">${r.status === 'Open' ? 'Reply and close' : 'Edit reply'}</button></div>`).join('')}</div>` : ''}
+    ${pt.files.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Files they sent</h3>${pt.files.slice(0, 8).map(f => `<div style="display:flex;gap:8px;font-size:13.5px;padding:3px 0"><button class="link" data-pt-file="${f.id}">${esc(f.name)}</button><span class="muted">${fmtDate(f.created_at.slice(0, 10))}</span></div>`).join('')}` : ''}
+    ${pt.reports.length ? `<h3 style="font-size:14px;margin:16px 0 6px">Reports</h3>${pt.reports.map(r => `<div style="font-size:13.5px;padding:3px 0">${new Date(r.month + 'T12:00:00').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })} <button class="link" data-pt-rep="${r.id}" style="font-size:12px">edit</button></div>`).join('')}` : ''}
+  </div>`;
+}
+async function portalApi(body) {
+  const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error || 'Something went wrong'); return j;
+}
+function bindPortal(v, pt, co, reload) {
+  const who = me();
+  const planForm = () => {
+    const pl = pt.plan || { company_id: co.id, package: ['Starter', 'Standard', 'Full'].includes(co.deal?.package) ? co.deal.package : 'Standard', min_months: 3, status: 'Active', start_date: null, is_test: false };
+    const d0 = pt.plan ? pl : { ...pl, ...PLAN_DEFAULTS[pl.package], monthly_price: co.deal?.value || PLAN_DEFAULTS[pl.package].monthly_price };
+    modal(`<h2>${pt.plan ? 'Edit plan' : 'Set up client portal'}</h2><form id="plf">
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <div><label>Package</label>${selectHtml('pl-pkg', ['Starter', 'Standard', 'Full', 'Custom'], d0.package, false)}</div>
+        <div><label>Monthly price</label><input class="input" id="pl-price" type="number" value="${d0.monthly_price ?? ''}"></div>
+        <div><label>Start date</label><input class="input" id="pl-start" type="date" value="${d0.start_date || ''}"></div>
+        <div><label>Minimum months</label><input class="input" id="pl-min" type="number" value="${d0.min_months ?? 3}"></div>
+        <div><label>Shoot hours / month</label><input class="input" id="pl-hrs" type="number" step="0.5" value="${d0.shoot_hours ?? ''}"></div>
+        <div><label>Videos / month</label><input class="input" id="pl-vid" type="number" value="${d0.videos_included ?? ''}" placeholder="Blank = per plan"></div>
+        <div><label>Photos / month</label><input class="input" id="pl-pho" type="number" value="${d0.photos_included ?? ''}" placeholder="Blank = full library"></div>
+        <div><label>Status</label>${selectHtml('pl-status', ['Active', 'Paused', 'Ending', 'Ended'], d0.status, false)}</div>
+        <div><label>Ends on</label><input class="input" id="pl-end" type="date" value="${d0.end_date || ''}"></div></div>
+      <label class="chk" style="font-weight:400"><input type="checkbox" id="pl-test" ${d0.is_test ? 'checked' : ''}> Test client</label>
+      ${!pt.plan ? `<p class="muted" style="font-size:13px">Then add a login for them below. They sign in with their email at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')}.</p>` : ''}
+      <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Save</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      $('#pl-pkg', s).onchange = (e) => { const d = PLAN_DEFAULTS[e.target.value] || {}; if (!pt.plan) { $('#pl-price', s).value = d.monthly_price ?? ''; $('#pl-hrs', s).value = d.shoot_hours ?? ''; $('#pl-vid', s).value = d.videos_included ?? ''; $('#pl-pho', s).value = d.photos_included ?? ''; } };
+      const num = (sel) => $(sel, s).value === '' ? null : Number($(sel, s).value);
+      $('#plf', s).onsubmit = async (e) => { e.preventDefault();
+        await q(sb.from('client_plans').upsert({ company_id: co.id, package: $('#pl-pkg', s).value, monthly_price: num('#pl-price'), start_date: $('#pl-start', s).value || null, min_months: num('#pl-min') || 3,
+          shoot_hours: num('#pl-hrs'), videos_included: num('#pl-vid'), photos_included: num('#pl-pho'), status: $('#pl-status', s).value, end_date: $('#pl-end', s).value || null, is_test: $('#pl-test', s).checked, updated_at: new Date().toISOString(), updated_by: who }));
+        s.remove(); toast('Saved'); reload(); };
+    });
+  };
+  const b = (sel, fn) => { const el = $(sel, v); if (el) el.onclick = fn; };
+  b('#pt-setup', planForm); b('#pt-plan', planForm);
+  b('#pt-adduser', () => {
+    const withEmail = co.people.filter(x => x.email && !pt.users.some(u => u.email === x.email.toLowerCase()));
+    modal(`<h2>Add a portal login</h2><form id="puf">
+      ${withEmail.length ? `<label>Person</label><select class="input" id="pu-p"><option value="">Someone else</option>${withEmail.map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.email)}</option>`).join('')}</select>` : ''}
+      <div id="pu-other"><label>Name</label><input class="input" id="pu-n"><label>Email</label><input class="input" id="pu-e" type="email"></div>
+      <p class="muted" style="font-size:13px">Nothing is emailed now. They go to ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')}, enter this email and get a sign-in link.</p>
+      <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Add login</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      const sel = $('#pu-p', s); const sync = () => $('#pu-other', s).classList.toggle('hide', !!sel?.value); if (sel) { sel.value = withEmail[0].id; sel.onchange = sync; sync(); }
+      $('#puf', s).onsubmit = async (e) => { e.preventDefault();
+        const pp = sel?.value ? withEmail.find(x => x.id === sel.value) : null;
+        const email = (pp ? pp.email : $('#pu-e', s).value).trim().toLowerCase(); if (!email) return toast('Add an email');
+        await q(sb.from('client_users').insert({ company_id: co.id, person_id: pp?.id || null, email, name: pp ? pp.name : ($('#pu-n', s).value.trim() || null), created_by: who }));
+        s.remove(); toast('Login added'); reload(); };
+    });
+  });
+  $$('[data-pt-user]', v).forEach(el => el.onclick = async () => { const u = pt.users.find(x => x.id === el.dataset.ptUser); await q(sb.from('client_users').update({ active: !u.active }).eq('id', u.id)); toast(u.active ? 'Login turned off' : 'Login turned on'); reload(); });
+  const shootForm = (x = {}) => {
+    const local = x.starts_at ? new Date(new Date(x.starts_at).getTime() - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '';
+    modal(`<h2>${x.id ? 'Edit shoot' : 'Add a shoot'}</h2><form id="shf"><div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div><label>When</label><input class="input" type="datetime-local" id="sh-at" required value="${local}"></div>
+      <div><label>Hours</label><input class="input" type="number" step="0.5" id="sh-h" value="${x.hours ?? 2}"></div></div>
+      <label>Where</label><input class="input" id="sh-l" value="${esc(x.location || '')}" placeholder="Their office">
+      <label>What we're shooting (client sees this)</label><input class="input" id="sh-d" value="${esc(x.details || '')}">
+      ${x.id ? `<label>Status</label>${selectHtml('sh-st', ['Scheduled', 'Done', 'Cancelled'], x.status, false)}` : ''}
+      <div class="act">${x.id ? '<button type="button" class="btn danger sm" id="sh-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Save</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      if (x.id) $('#sh-del', s).onclick = async () => { if (!confirmBox('Delete this shoot?')) return; await q(sb.from('shoots').delete().eq('id', x.id)); s.remove(); reload(); };
+      $('#shf', s).onsubmit = async (e) => { e.preventDefault();
+        const row = { company_id: co.id, starts_at: new Date($('#sh-at', s).value).toISOString(), hours: Number($('#sh-h', s).value) || 2, location: $('#sh-l', s).value.trim() || null, details: $('#sh-d', s).value.trim() || null };
+        if (x.id) await q(sb.from('shoots').update({ ...row, status: $('#sh-st', s).value }).eq('id', x.id)); else await q(sb.from('shoots').insert({ ...row, created_by: who }));
+        s.remove(); toast('Saved'); reload(); };
+    });
+  };
+  b('#pt-shoot', () => shootForm());
+  $$('[data-pt-shoot]', v).forEach(el => el.onclick = () => shootForm(pt.shoots.find(x => x.id === el.dataset.ptShoot)));
+  $$('[data-pt-req]', v).forEach(el => el.onclick = () => {
+    const r = pt.reqs.find(x => x.id === el.dataset.ptReq);
+    modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(r.kind)}${r.addon ? ' · ' + esc(r.addon) : ''} · from ${esc(r.created_by || '')}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
+      <form id="rqf"><label>Reply (they'll see this in their portal)</label><textarea id="rq-r" style="min-height:90px">${esc(r.reply || '')}</textarea>
+      <p class="muted" style="font-size:12.5px">This doesn't send an email. Reply by email too if it's time-sensitive.</p>
+      <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status === 'Done' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Save and close' : 'Save'}</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      if ($('#rq-open', s)) $('#rq-open', s).onclick = async () => { await q(sb.from('client_requests').update({ status: 'Open', done_at: null }).eq('id', r.id)); s.remove(); reload(); };
+      $('#rqf', s).onsubmit = async (e) => { e.preventDefault();
+        await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim() || null, status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
+        if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+        s.remove(); toast('Saved'); reload(); };
+    });
+  });
+  $$('[data-pt-file]', v).forEach(el => el.onclick = async () => { try { const j = await portalApi({ action: 'file_url', as: co.id, id: el.dataset.ptFile }); window.open(j.url, '_blank'); } catch (e) { toast(e.message); } });
+  const reportForm = (r = {}) => {
+    const mo = r.month ? r.month.slice(0, 7) : new Date(new Date().getFullYear(), new Date().getMonth() - 1, 1).toISOString().slice(0, 7);
+    modal(`<h2>${r.id ? 'Edit report' : 'Monthly report'}</h2><form id="rpf"><label>Month</label><input class="input" type="month" id="rp-m" required value="${mo}">
+      <label>Summary (client sees this)</label><textarea id="rp-s" style="min-height:140px" placeholder="What we made, what worked, what's next.">${esc(r.summary || '')}</textarea>
+      <label>Link to full report (optional)</label><input class="input" id="rp-l" value="${esc(r.link || '')}">
+      <div class="act">${r.id ? '<button type="button" class="btn danger sm" id="rp-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Save</button></div></form>`, (s) => {
+      $('#cx', s).onclick = () => s.remove();
+      if (r.id) $('#rp-del', s).onclick = async () => { if (!confirmBox('Delete this report?')) return; await q(sb.from('client_reports').delete().eq('id', r.id)); s.remove(); reload(); };
+      $('#rpf', s).onsubmit = async (e) => { e.preventDefault();
+        const row = { company_id: co.id, month: $('#rp-m', s).value + '-01', summary: $('#rp-s', s).value.trim() || null, link: $('#rp-l', s).value.trim() || null };
+        if (r.id) await q(sb.from('client_reports').update(row).eq('id', r.id)); else await q(sb.from('client_reports').upsert({ ...row, created_by: who }, { onConflict: 'company_id,month' }));
+        s.remove(); toast('Saved'); reload(); };
+    });
+  };
+  b('#pt-report', () => reportForm());
+  $$('[data-pt-rep]', v).forEach(el => el.onclick = () => reportForm(pt.reports.find(x => x.id === el.dataset.ptRep)));
+}
+
 /* ---------- client delivery ---------- */
 const DSTAGES = ['Planned', 'Shooting', 'Editing', 'Client review', 'Approved', 'Posted'];
 const KINDS = ['Reel', 'Short video', 'Long video', 'Photo set', 'Carousel', 'Story', 'Graphic', 'Website', 'Other'];
 async function clientList() {
-  const [won, withWork] = await Promise.all([
+  const [won, withWork, plans] = await Promise.all([
     q(sb.from('deals').select('company_id, companies(id,name)').in('stage', ['Signed', 'Active Client']).not('company_id', 'is', null)),
-    q(sb.from('deliverables').select('company_id, companies(id,name)'))]);
-  const m = new Map(); [...won, ...withWork].forEach(r => r.companies && m.set(r.companies.id, r.companies.name));
+    q(sb.from('deliverables').select('company_id, companies(id,name)')),
+    q(sb.from('client_plans').select('company_id, companies(id,name)').neq('status', 'Ended'))]);
+  const m = new Map(); [...won, ...withWork, ...plans].forEach(r => r.companies && m.set(r.companies.id, r.companies.name));
   return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
 async function delivery(clientId) {
@@ -1477,10 +1627,25 @@ async function delivery(clientId) {
   $('#ndv').onclick = () => deliverableForm({ company_id: clientId }, clients, () => delivery(clientId));
   const client = clients.find(c => c.id === clientId);
   if (client) setTitle(client.name);
+  const [plan] = clientId ? await q(sb.from('client_plans').select('*').eq('company_id', clientId)) : [null];
+  const mShoots = clientId ? await q(sb.from('shoots').select('starts_at,hours,status').eq('company_id', clientId).neq('status', 'Cancelled')) : [];
+  if (!v.isConnected) return;
   const now = new Date(), mStart = new Date(now.getFullYear(), now.getMonth(), 1).toISOString().slice(0, 10), mEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).toISOString().slice(0, 10);
   const thisMonth = items.filter(i => i.due && i.due >= mStart && i.due <= mEnd);
+  const inM = items.filter(i => { const d = i.post_date || i.due || i.shoot_date; return d && d >= mStart && d <= mEnd; });
+  const isDone = (i) => ['Approved', 'Posted'].includes(i.stage), qn = (arr) => arr.reduce((n, i) => n + (Number(i.qty) || 1), 0);
+  const vids = inM.filter(i => ['Reel', 'Short video', 'Long video'].includes(i.kind)), phos = inM.filter(i => i.kind === 'Photo set');
+  const shM = mShoots.filter(x => { const d = new Date(x.starts_at).toISOString().slice(0, 10); return d >= mStart && d <= mEnd; }), shUsed = shM.filter(x => x.status === 'Done' || new Date(x.starts_at) < now).reduce((n, x) => n + Number(x.hours), 0), shAll = shM.reduce((n, x) => n + Number(x.hours), 0);
+  const meter = (label, done, planned, inc, unit = '') => { const max = inc || Math.max(planned, done, 1), pc = (n) => Math.min(100, Math.round(n / max * 100));
+    return `<div><div style="display:flex;align-items:baseline;gap:6px"><b>${label}</b><span style="margin-left:auto;font-weight:800">${done}</span><span class="muted" style="font-size:12.5px">${inc ? 'of ' + inc + unit : unit + ' (per plan)'}</span></div>
+      <div style="height:8px;background:var(--tint);border-radius:9px;position:relative;overflow:hidden;margin:6px 0 4px"><i style="position:absolute;inset:0 auto 0 0;width:${pc(planned)}%;background:#DCE2D3;border-radius:9px"></i><i style="position:absolute;inset:0 auto 0 0;width:${pc(done)}%;background:var(--forest);border-radius:9px"></i></div>
+      <div class="muted" style="font-size:12.5px">${planned} planned${inc && planned > inc ? ` <b style="color:var(--error)">· ${planned - inc} over</b>` : inc && planned < inc ? ` · ${inc - planned} left to plan` : ''}</div></div>`; };
+  const usage = plan ? `<div class="card" style="margin-bottom:16px"><h2>${now.toLocaleDateString('en-US', { month: 'long' })} package use<span class="mono">${esc(plan.package)}${plan.is_test ? ' · test' : ''}</span></h2>
+    <div class="grid g3" style="gap:18px">${meter('Videos', qn(vids.filter(isDone)), qn(vids), plan.videos_included)}${meter('Photos', qn(phos.filter(isDone)), qn(phos), plan.photos_included)}${meter('Shoot time', shUsed, shAll, plan.shoot_hours, ' hrs')}</div>
+    <p class="muted" style="font-size:12.5px;margin:10px 0 0">Dark = approved or posted. Light = planned this month (by post date, else due date). Photo sets count by Qty. <a class="link" href="${PORTAL_URL}?as=${clientId}#content" target="_blank" rel="noopener">See it as the client does</a></p></div>` : '';
   const late = (i) => i.due && i.due < today() && !['Approved', 'Posted'].includes(i.stage);
   v.innerHTML = `<div class="toolbar chips"><a class="chipl ${!clientId ? 'on' : ''}" href="#/delivery">All clients</a>${clients.map(c => `<a class="chipl ${c.id === clientId ? 'on' : ''}" href="#/delivery/${c.id}">${esc(c.name)}</a>`).join('')}</div>
+  ${usage}
   ${!clients.length ? `<div class="card empty" style="padding:28px">Clients show up here once a deal reaches Signed or Active Client. You can also add a deliverable for any company with + New deliverable.</div>` : `
   <div class="grid g4" style="margin-bottom:16px">
     <div class="card stat"><div class="n">${thisMonth.length}</div><div class="l mono muted">Due this month</div></div>
@@ -1520,8 +1685,11 @@ async function deliverableForm(d = {}, clients, onDone) {
       <div><label>Shoot date</label><input class="input" type="date" id="dv-shoot" value="${d.shoot_date || ''}"></div>
       <div><label>Due to client</label><input class="input" type="date" id="dv-due" value="${d.due || ''}"></div>
       <div><label>Post date</label><input class="input" type="date" id="dv-post" value="${d.post_date || ''}"></div>
-      <div><label>Link to files</label><input class="input" id="dv-asset" value="${esc(d.asset_url || '')}" placeholder="Drive or Frame.io link"></div></div>
+      <div><label>Link to files</label><input class="input" id="dv-asset" value="${esc(d.asset_url || '')}" placeholder="Drive or Frame.io link"></div>
+      <div><label>Qty</label><input class="input" type="number" min="1" id="dv-qty" value="${d.qty || 1}" title="Number of photos in a set, or videos in this item"></div>
+      <div><label>Review link (client watches this)</label><input class="input" id="dv-rev" value="${esc(d.review_url || '')}" placeholder="Shown when it's in Client review"></div></div>
     <label>Notes</label><textarea id="dv-notes" style="min-height:80px">${esc(d.notes || '')}</textarea>
+    ${editing && d.client_decision ? `<p class="muted" style="font-size:13px;margin:10px 0 0">Client ${d.client_decision === 'Approved' ? 'approved this' : 'asked for changes'}${d.client_reviewed_at ? ' on ' + fmtDate(d.client_reviewed_at.slice(0, 10)) : ''} in their portal.</p>` : ''}
     ${editing && d.client_feedback ? `<label>Client feedback</label><div class="note md" style="margin:0">${md(d.client_feedback)}</div>` : ''}
     <label>Posted link</label><input class="input" id="dv-url" value="${esc(d.posted_url || '')}" placeholder="Once it's live">
     <label class="chk" style="font-weight:400"><input type="checkbox" id="dv-vis" ${d.client_visible === false ? '' : 'checked'}> Client can see this in their portal</label>
@@ -1532,7 +1700,8 @@ async function deliverableForm(d = {}, clients, onDone) {
       e.preventDefault();
       const row = { title: $('#dv-title', s).value.trim(), company_id: $('#dv-co', s).value, kind: $('#dv-kind', s).value, stage: $('#dv-stage', s).value, owner: $('#dv-owner', s).value || null,
         shoot_date: $('#dv-shoot', s).value || null, due: $('#dv-due', s).value || null, post_date: $('#dv-post', s).value || null, asset_url: $('#dv-asset', s).value.trim() || null,
-        notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked };
+        notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked,
+        qty: Math.max(1, Number($('#dv-qty', s).value) || 1), review_url: $('#dv-rev', s).value.trim() || null };
       if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row));
       s.remove(); toast(editing ? 'Saved' : 'Added'); onDone?.();
     };

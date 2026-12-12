@@ -34,6 +34,7 @@ const fmtDate = (s, o = { month: 'short', day: 'numeric' }) => s ? D(s).toLocale
 const fmtLong = (s) => fmtDate(s, { month: 'long', day: 'numeric', year: 'numeric' });
 const fmtTime = (s) => new Date(s).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', timeZone: 'America/Chicago' });
 const monthName = (s) => D(s).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+const localDay = (n) => { const d = new Date(Date.now() + n * 864e5); return d.toLocaleDateString('en-CA', { timeZone: 'America/Chicago' }); };
 const money = (n) => n == null ? '' : '$' + Number(n).toLocaleString('en-US', { maximumFractionDigits: 0 });
 const size = (b) => !b ? '' : b > 1e6 ? (b / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1e3)) + ' KB';
 
@@ -117,7 +118,7 @@ function home() {
   ${data.waiting.length ? `<div class="card wait" style="margin-bottom:16px"><h2><span class="dot"></span>Ready for your review<span class="mono">${data.waiting.length}</span></h2>
     ${data.waiting.map((w) => `<div class="item"><div class="t"><b>${esc(w.title)}</b><span>${esc(w.kind)}${w.due ? ` · please review by ${fmtDate(w.due)}` : ''}</span></div><button class="btn sm" data-rev="${w.id}">Review</button></div>`).join('')}</div>` : ''}
   <div class="grid g2">
-    <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(new Date().toISOString().slice(0, 10))} to ${fmtDate(new Date(Date.now() + 14 * 864e5).toISOString().slice(0, 10))}</span></h2>
+    <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>
       ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><div class="date"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></div>
         <div class="evs">${evs.map((e) => `<div class="ev"><span class="k ${e.type.split(' ')[0]}">${esc(e.type)}</span><div><b>${esc(e.title)}</b><span>${e.at ? fmtTime(e.at) + (e.detail ? ' · ' : '') : ''}${esc(e.detail || '')}</span></div></div>`).join('')}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing scheduled in the next two weeks yet. We'll add shoots and post dates here as we plan them.</p>`}</div>
