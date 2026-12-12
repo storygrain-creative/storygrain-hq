@@ -334,6 +334,20 @@ async function billingManage(who: any, b: any) {
   throw new Oops("Unknown billing action.");
 }
 
+// Link to the client's whole folder (Clients / company), shared view-only by link so they can browse everything.
+async function mediaUrl(companyId: string) {
+  const { data: co } = await admin.from("companies").select("drive_folder_id,drive_folder_url").eq("id", companyId).single();
+  if (co?.drive_folder_url) return co.drive_folder_url as string;
+  if (!co?.drive_folder_id || !(await driveReady())) return null;
+  try {
+    const tok = await gmailToken();
+    await gdrive(tok, `${DAPI}/${co.drive_folder_id}/permissions`, { method: "POST", body: JSON.stringify({ role: "reader", type: "anyone", allowFileDiscovery: false }) });
+    const f = await gdrive(tok, `${DAPI}/${co.drive_folder_id}?fields=webViewLink`);
+    await admin.from("companies").update({ drive_folder_url: f.webViewLink }).eq("id", companyId);
+    return f.webViewLink as string;
+  } catch (e) { console.error("media", e); return null; }
+}
+
 /* ---------- who's asking ---------- */
 async function caller(req: Request, as?: string) {
   const tok = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -435,6 +449,7 @@ async function dashboard(who: any) {
     reports: reports || [],
     addons: ADDONS,
     contact: { email: TEAM },
+    media_url: await mediaUrl(id),
   };
 }
 

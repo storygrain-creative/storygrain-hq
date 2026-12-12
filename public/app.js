@@ -266,7 +266,7 @@ async function route() {
     if (a === 'outreach') return b ? sequencePage(b) : outreach();
     if (a === 'tasks') return tasks();
     if (a === 'schedule') return schedule();
-    if (a === 'delivery') return delivery(b, c);
+    if (a === 'delivery') return delivery(b === 'all' ? undefined : b, c);
     if (a === 'mileage') return mileage();
     if (a === 'reports') return reports();
     if (a === 'talking-points') return talkingPoints();
@@ -717,10 +717,10 @@ async function companyPage(id) {
         <button class="link" id="deldeal" style="margin-top:10px;font-size:12.5px;color:var(--muted)">Delete deal</button></div>`
       : `<div class="card"><h2>Deal</h2><div class="empty">No deal yet. <button class="link" id="mk">Start one</button></div></div>`}</div>
       ${portal.reqs.length ? `<div class="card o1"><h2>Client requests${portal.reqs.some(r => r.status === 'Open') ? `<span class="pill dark" style="margin-left:6px">${portal.reqs.filter(r => r.status === 'Open').length} open</span>` : ''}<span class="mono">From their portal</span></h2>
-        ${portal.reqs.slice(0, 8).map(r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
+        ${portal.reqs.map((r, n) => `<div class="rqi ${r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length) ? 'hide' : ''}" style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;gap:10px;align-items:flex-start"><div style="flex:1;min-width:0"><b>${esc(r.subject)}</b> <span class="pill ${r.status === 'Open' ? 'dark' : ''}">${esc(KIND_LABEL[r.kind] || r.kind)}</span>${['Declined', 'Canceled'].includes(r.status) ? ` <span class="pill">${esc(r.status)}</span>` : r.kind === 'Add-on' && r.status === 'Done' ? ' <span class="pill">Accepted</span>' : ''}
           <div class="muted" style="font-size:12.5px">${esc(r.created_by || '')} · ${fmtDate(r.created_at.slice(0, 10))}</div>${r.body ? `<div style="white-space:pre-wrap;font-size:14px;margin-top:4px">${esc(r.body)}</div>` : ''}
           ${r.reply ? `<div style="margin-top:6px;padding:8px 10px;background:var(--tint);border-radius:8px;font-size:13.5px"><span class="mono muted">Our reply</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
-          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}</div>` : ''}
+          <button class="btn sm ${r.status === 'Open' ? '' : 'ghost'}" data-pt-req="${r.id}">${r.status === 'Open' ? (r.kind === 'Revision' ? 'Open' : r.kind === 'Add-on' ? 'Review' : 'Reply') : r.kind === 'Add-on' ? 'View' : 'Edit'}</button></div></div>`).join('')}${portal.reqs.filter((r, n) => r.status !== 'Open' && n >= Math.max(3, portal.reqs.filter(x => x.status === 'Open').length)).length ? `<button class="link" id="rqmore" style="margin-top:8px">Show all ${portal.reqs.length}</button>` : ''}</div>` : ''}
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
@@ -779,6 +779,7 @@ async function companyPage(id) {
   bindMeetings(v, books, reload);
   $$('[data-copy]', v).forEach(b => b.onclick = async () => { try { await navigator.clipboard.writeText(b.dataset.copy); toast('Link copied'); } catch { prompt('Copy this link', b.dataset.copy); } });
   const more = $('#tlmore', v); if (more) more.onclick = () => { $$('.tli.hide', v).forEach(x => x.classList.remove('hide')); more.remove(); };
+  const rqm = $('#rqmore', v); if (rqm) rqm.onclick = () => { $$('.rqi.hide', v).forEach(x => x.classList.remove('hide')); rqm.remove(); };
   bindGo(v); bindNotes(v, reload); bindTaskChecks(v); bindTaskAdd(v, reload);
   bindPortal(v, portal, { id, name: co.name, people: p, deal }, reload);
 }
@@ -796,7 +797,7 @@ function activityCard({ notes, mails, hist, books, items, trips }, link) {
   items.forEach(d => ev.push({ at: d.created_at, kind: 'Delivery', title: `Added ${d.title || 'a deliverable'}`, sub: d.stage, who: d.created_by }));
   trips.forEach(t => ev.push({ at: t.created_at || t.trip_date, kind: 'Miles', title: `${t.driver} drove ${Number(t.miles).toFixed(1)} mi`, sub: t.purpose || '' }));
   ev.sort((a, b) => new Date(b.at) - new Date(a.at));
-  const LIM = 25;
+  const LIM = 8;
   return `<div class="card"><h2>Activity<span class="mono">${ev.length}</span></h2>
     <details style="margin-bottom:6px"><summary class="link" style="list-style:none">+ Add a note</summary>
       <div style="margin-top:10px"><input class="input" id="nt" placeholder="Title" style="width:100%;margin-bottom:8px">
@@ -1812,9 +1813,15 @@ async function clientList() {
   const m = new Map(); [...won, ...withWork, ...plans].forEach(r => r.companies && m.set(r.companies.id, r.companies.name));
   return [...m].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name));
 }
+// Posted pieces from before this month are archived: off the board, still in the Archive view and the client's portal.
+const isArchived = (i) => { const d = i.post_date || i.due || i.shoot_date; const m0 = new Date(); const start = new Date(m0.getFullYear(), m0.getMonth(), 1).toISOString().slice(0, 10); return i.stage === 'Posted' && (!d || d < start); };
 async function delivery(clientId, openId) {
+  const showArchive = location.hash.includes('archive');
   const v = shell('delivery', 'Delivery', `<button class="btn" id="ndv">+ New deliverable</button>`, () => deliverableForm({ company_id: clientId }, null, () => delivery(clientId)));
-  const [clients, items] = await Promise.all([clientList(), q((clientId ? sb.from('deliverables').select('*, companies(id,name)').eq('company_id', clientId) : sb.from('deliverables').select('*, companies(id,name)')).order('due', { nullsFirst: false }))]);
+  const [clients, all] = await Promise.all([clientList(), q((clientId ? sb.from('deliverables').select('*, companies(id,name)').eq('company_id', clientId) : sb.from('deliverables').select('*, companies(id,name)')).order('due', { nullsFirst: false }))]);
+  const archived = all.filter(isArchived);
+  if (showArchive) return deliveryArchive(v, clients, clientId, archived);
+  const items = all.filter(i => !isArchived(i));
   if (!v.isConnected) return;
   $('#ndv').onclick = () => deliverableForm({ company_id: clientId }, clients, () => delivery(clientId));
   const client = clients.find(c => c.id === clientId);
@@ -1844,7 +1851,7 @@ async function delivery(clientId, openId) {
     <div class="card stat"><div class="n">${thisMonth.filter(i => i.stage === 'Posted').length}</div><div class="l mono muted">Posted this month</div></div>
     <div class="card stat"><div class="n">${items.filter(i => i.stage === 'Client review').length}</div><div class="l mono muted">Waiting on client</div></div>
     <div class="card stat"><div class="n">${items.filter(late).length}</div><div class="l mono muted">Past due</div></div></div>
-  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
+  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span>${archived.length ? `<a class="link" href="#/delivery/${clientId || 'all'}/archive" style="margin-left:auto;font-size:13px">Archive (${archived.length})</a>` : ''}<span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
   <div class="board">${DSTAGES.map(sg => { const col = items.filter(i => i.stage === sg); return `<div class="col" data-stage="${sg}"><h3>${sg}<span class="mono">${col.length}</span></h3>
     ${col.map((i, n) => `<div class="deal" draggable="true" data-id="${i.id}" style="animation-delay:${n * 40}ms"><b>${esc(i.title)}</b>
       ${!clientId ? `<div class="ns"><a href="#/companies/${i.company_id}" data-stop>${esc(i.companies?.name || '')}</a></div>` : '<div style="height:8px"></div>'}
@@ -1864,6 +1871,17 @@ async function delivery(clientId, openId) {
       await q(sb.from('deliverables').update({ stage: col.dataset.stage }).eq('id', dragId)); toast('Moved to ' + col.dataset.stage); dragId = null; delivery(clientId); };
   });
 }
+function deliveryArchive(v, clients, clientId, archived) {
+  const client = clients.find(c => c.id === clientId);
+  setTitle((client ? client.name + ' · ' : '') + 'Archive');
+  const byMonth = {};
+  archived.sort((a, b) => (b.post_date || b.due || '').localeCompare(a.post_date || a.due || '')).forEach(i => { const m = (i.post_date || i.due || '').slice(0, 7) || 'No date'; (byMonth[m] = byMonth[m] || []).push(i); });
+  v.innerHTML = `<div class="toolbar"><a class="link" href="#/delivery/${clientId || ''}">Back to the board</a><span class="muted" style="font-size:13px;margin-left:12px">Posted pieces move here once their month is over.</span></div>
+    ${Object.entries(byMonth).map(([m, list]) => `<div class="card" style="margin-bottom:14px"><h2>${m === 'No date' ? m : new Date(m + '-15').toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}<span class="mono">${list.length}</span></h2>
+      <table class="resp" style="border:0"><tbody>${list.map(i => `<tr class="click" data-ar="${i.id}"><td style="padding-left:0"><b>${esc(i.title)}</b>${!clientId ? `<div class="muted" style="font-size:12.5px">${esc(i.companies?.name || '')}</div>` : ''}</td><td class="muted">${esc(i.kind)}</td><td class="muted">${i.post_date ? 'Posted ' + fmtDate(i.post_date) : ''}</td><td>${i.posted_url ? `<a class="link" href="${esc(i.posted_url)}" target="_blank" rel="noopener">View post</a>` : ''}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<div class="card empty" style="padding:24px">Nothing archived yet.</div>'}`;
+  $$('[data-ar]', v).forEach(r => r.onclick = (e) => { if (e.target.closest('a')) return; deliverableForm(archived.find(i => i.id === r.dataset.ar), clients, () => delivery(clientId)); });
+}
+
 async function deliverableForm(d = {}, clients, onDone) {
   if (!clients) clients = await clientList();
   const editing = !!d.id;

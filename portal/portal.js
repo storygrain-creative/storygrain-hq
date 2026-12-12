@@ -190,7 +190,8 @@ function content() {
   const upcomingMonth = data.work.filter((d) => d.date && d.date > m.end).length;
   const pieces = data.work.filter((d) => d.date && d.date >= m.start && d.date <= m.end).sort((a, b) => a.date.localeCompare(b.date));
   const report = data.reports.find((r) => r.month.slice(0, 7) === m.start.slice(0, 7));
-  v.innerHTML = `<div class="hello"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
+  v.innerHTML = `<div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
+    ${data.media_url ? `<a class="btn ghost" href="${esc(data.media_url)}" target="_blank" rel="noopener">View all my media</a>` : ''}</div>
   <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
