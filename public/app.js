@@ -516,7 +516,6 @@ async function deals() {
     c.ondragend = () => c.classList.remove('drag');
     c.onclick = () => { const x = d.find(y => y.id === c.dataset.id); location.hash = x?.company_id ? '#/companies/' + x.company_id : '#/deals/' + c.dataset.id; };
   });
-  if (openId) { const it = items.find(i => i.id === openId); if (it) deliverableForm(it, clients, () => delivery(clientId)); history.replaceState(null, '', '#/delivery/' + (clientId || '')); }
   $$('.col', v).forEach(col => {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
     col.ondragleave = () => col.classList.remove('over');
