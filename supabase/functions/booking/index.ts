@@ -73,17 +73,28 @@ async function openSlots(link: any, tok: string, ignore?: { start: number; end: 
     .map((b: any) => [new Date(b.start).getTime(), new Date(b.end).getTime()])
     .filter(([a, b]: number[]) => !(ignore && a === ignore.start && b === ignore.end)) // the meeting being moved
     .map(([a, b]: number[]) => [a - buf, b + buf]);
-  const slots: string[] = [];
+  // Each window belongs to whoever added it. A time is only offered when everyone who has windows
+  // in this range is free (for now, both of us). Older windows with no owner don't count toward that.
+  const owners = new Map<string, number[][]>();
+  for (const w of wins) {
+    if (!w.owner) continue;
+    const k = String(w.owner).toLowerCase();
+    if (!owners.has(k)) owners.set(k, []);
+    owners.get(k)!.push([new Date(w.starts_at).getTime(), new Date(w.ends_at).getTime()]);
+  }
+  const everyoneFree = (s: number, e: number) => [...owners.values()].every((ws) => ws.some(([a, b]) => a <= s && e <= b));
+  const slots = new Set<string>();
   for (const w of wins) {
     let s = Math.max(new Date(w.starts_at).getTime(), from.getTime());
     s = Math.ceil(s / (30 * 60e3)) * 30 * 60e3;
     for (; s + dur <= new Date(w.ends_at).getTime(); s += 30 * 60e3) {
       if (s > to.getTime()) break;
+      if (owners.size && !everyoneFree(s, s + dur)) continue;
       if (busy.some(([a, b]: number[]) => s < b && s + dur > a)) continue;
-      slots.push(new Date(s).toISOString());
+      slots.add(new Date(s).toISOString());
     }
   }
-  return slots;
+  return [...slots].sort();
 }
 
 const fmt = (d: Date) => d.toLocaleString("en-US", { timeZone: TZ, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
