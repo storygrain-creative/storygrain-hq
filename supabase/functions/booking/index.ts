@@ -64,12 +64,19 @@ async function loadBooking(m: string | null) {
 async function openSlots(link: any, tok: string, ignore?: { start: number; end: number }) {
   const now = Date.now();
   const from = new Date(now + link.min_notice_hours * 3600e3);
-  const to = new Date(Math.max(new Date(link.expires_at).getTime(), now + 14 * 864e5));
-  const { data: wins } = await admin.from("availability_windows").select("*").lt("starts_at", to.toISOString()).gt("ends_at", from.toISOString()).order("starts_at");
+  // Show every availability window that's still ahead, however far out.
+  const { data: wins } = await admin.from("availability_windows").select("*").gt("ends_at", from.toISOString()).order("starts_at");
   if (!wins?.length) return [];
-  const fb = await cal(tok, "freeBusy", { timeMin: from.toISOString(), timeMax: to.toISOString(), timeZone: TZ, items: [{ id: "primary" }] });
+  const to = new Date(Math.max(...wins.map((w: any) => new Date(w.ends_at).getTime())));
+  // Google's free/busy lookup is asked in 30-day pieces so long ranges don't get refused.
+  const fbBusy: any[] = [];
+  for (let a = from.getTime(); a < to.getTime(); a += 30 * 864e5) {
+    const b = Math.min(a + 30 * 864e5, to.getTime());
+    const fb = await cal(tok, "freeBusy", { timeMin: new Date(a).toISOString(), timeMax: new Date(b).toISOString(), timeZone: TZ, items: [{ id: "primary" }] });
+    fbBusy.push(...(fb.calendars?.primary?.busy || []));
+  }
   const buf = link.buffer_min * 60e3, dur = link.duration_min * 60e3;
-  const busy = (fb.calendars?.primary?.busy || [])
+  const busy = fbBusy
     .map((b: any) => [new Date(b.start).getTime(), new Date(b.end).getTime()])
     .filter(([a, b]: number[]) => !(ignore && a === ignore.start && b === ignore.end)) // the meeting being moved
     .map(([a, b]: number[]) => [a - buf, b + buf]);
