@@ -202,79 +202,71 @@ const DEL = { readOnlyHint: false, destructiveHint: true, openWorldHint: false }
 const TOOLS: Tool[] = [
   {
     name: "list_availability", title: "Meeting availability", annotations: RO,
-    description: "Show when Eric and Austin said they're free to meet, day by day, and the times prospects can actually book (only when everyone who has entered availability is free). Times are Central.",
-    inputSchema: S({ who: str("Eric or Austin. Omit for both."), from: str("First date, YYYY-MM-DD. Default today."), to: str("Last date, YYYY-MM-DD. Default: everything ahead.") }),
-    run: async ({ who, from, to }) => {
+    description: "Show the shared meeting schedule: the times Eric and Austin are BOTH free, which is exactly what prospects can book on the booking page. Times are Central.",
+    inputSchema: S({ from: str("First date, YYYY-MM-DD. Default today."), to: str("Last date, YYYY-MM-DD. Default: everything ahead.") }),
+    run: async ({ from, to }) => {
       const start = from ? parseDay(from) : today();
-      let q = admin.from("availability_windows").select("starts_at,ends_at,owner").gte("ends_at", dayBounds(start)[0]).order("starts_at");
+      let q = admin.from("availability_windows").select("starts_at,ends_at,note").gte("ends_at", dayBounds(start)[0]).order("starts_at");
       if (to) q = q.lt("starts_at", dayBounds(parseDay(to))[1]);
-      const [{ data: wins }, { data: team }] = await Promise.all([q, admin.from("team_members").select("name,email")]);
-      const nameOf = (e: string | null) => (team || []).find((t: any) => t.email.toLowerCase() === (e || "").toLowerCase())?.name || "Unassigned";
-      const only = who ? (await teammate(who)).email.toLowerCase() : null;
-      const rows = (wins || []).filter((w: any) => !only || (w.owner || "").toLowerCase() === only);
-      if (!rows.length) return only ? `${nameOf(only)} has no availability entered from ${start}${to ? " to " + to : ""}.` : "No availability entered yet.";
-      const owners = [...new Set((wins || []).filter((w: any) => w.owner).map((w: any) => w.owner.toLowerCase()))];
-      const days = [...new Set(rows.map((w: any) => ctDay(w.starts_at)))];
-      const L: string[] = [];
-      for (const day of days) {
-        L.push(`## ${ctDayLabel(day)} (${day})`);
-        const todays = (wins || []).filter((w: any) => ctDay(w.starts_at) === day);
-        for (const o of (only ? [only] : owners)) {
-          const mine = todays.filter((w: any) => (w.owner || "").toLowerCase() === o);
-          L.push(`- ${nameOf(o)}: ${mine.length ? mine.map((w: any) => `${ctTime(w.starts_at)} to ${ctTime(w.ends_at)}`).join(", ") : "nothing entered"}`);
-        }
-        if (!only && owners.length > 1) {
-          // overlap of everyone's windows that day
-          let common: number[][] | null = null;
-          for (const o of owners) {
-            const mine = todays.filter((w: any) => (w.owner || "").toLowerCase() === o).map((w: any) => [new Date(w.starts_at).getTime(), new Date(w.ends_at).getTime()]);
-            common = common === null ? mine : common.flatMap(([a, b]) => mine.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b > a);
-          }
-          L.push(`- Bookable (both free): ${common && common.length ? common.map(([a, b]) => `${ctTime(new Date(a).toISOString())} to ${ctTime(new Date(b).toISOString())}`).join(", ") : "none"}`);
-        }
-      }
-      return L.join("\n");
+      const { data } = await q;
+      if (!data?.length) return `Nothing on the schedule from ${start}${to ? " to " + to : ""}. Today is ${today()}.`;
+      const days = [...new Set(data.map((w: any) => ctDay(w.starts_at)))];
+      return `Today is ${today()}. Shared schedule (both free):\n` + days.map((day) => `- ${ctDayLabel(day)} (${day}): ${data.filter((w: any) => ctDay(w.starts_at) === day).map((w: any) => `${ctTime(w.starts_at)} to ${ctTime(w.ends_at)}`).join(", ")}`).join("\n");
     },
   },
   {
     name: "set_availability", title: "Set meeting availability", annotations: RW,
-    description: "Save when Eric or Austin is free to meet prospects. For each date given, this replaces that person's availability on that date with the windows passed (so saying 'Thursday 9 to 2' makes Thursday exactly 9 to 2). Pass several windows for a date to split the day. Dates YYYY-MM-DD; times like 9:00 AM or 14:30, Central. The booking page only offers times when everyone who has entered availability is free.",
+    description: "Add Eric's or Austin's free times to the ONE shared meeting schedule. The schedule only holds times when both of them are free, so this merges: on a date that already has times, it keeps only the overlap with what you pass (e.g. schedule 9-11 + 'free 9-10:30' becomes 9-10:30). On a date that's closed inside the schedule's range (nobody free), it stays closed. Dates past the end of the schedule are added as given. Only use replace=true when both Eric and Austin have agreed on that day's exact times. Dates YYYY-MM-DD (work them out from today's date); times like 9:00 AM or 14:30, Central. Report back what changed.",
     inputSchema: S({
-      who: str("Whose availability: Eric or Austin"),
-      windows: { type: "array", description: "Free time windows", items: S({ date: str("YYYY-MM-DD"), start: str("Start time, e.g. 9:00 AM"), end: str("End time, e.g. 2:00 PM") }, ["date", "start", "end"]) },
+      who: str("Who is giving their availability: Eric or Austin"),
+      windows: { type: "array", description: "Times this person is free", items: S({ date: str("YYYY-MM-DD"), start: str("Start time, e.g. 9:00 AM"), end: str("End time, e.g. 2:00 PM") }, ["date", "start", "end"]) },
+      replace: { type: "boolean", description: "Set these dates to exactly these times instead of merging. Only when both have agreed. Default false." },
     }, ["who", "windows"]),
-    run: async ({ who, windows }) => {
+    run: async ({ who, windows, replace = false }) => {
       const t = await teammate(who);
       if (!Array.isArray(windows) || !windows.length) throw new Error("Give at least one window (date, start, end).");
       const rows = windows.map((w: any) => {
         const day = parseDay(w.date), a = parseClock(w.start), b = parseClock(w.end);
         if (b <= a) throw new Error(`${w.date}: the end (${w.end}) has to be after the start (${w.start}).`);
-        return { day, starts_at: ctInstant(day, a).toISOString(), ends_at: ctInstant(day, b).toISOString() };
+        return { day, a: ctInstant(day, a).getTime(), b: ctInstant(day, b).getTime() };
       });
-      const past = rows.find((r) => new Date(r.ends_at) < new Date());
+      const past = rows.find((r) => r.b < Date.now());
       if (past) throw new Error(`${past.day} is already over. Only future times can be added.`);
-      const days = [...new Set(rows.map((r) => r.day))].sort();
-      for (const day of days) {
-        const [a, b] = dayBounds(day);
-        const { error } = await admin.from("availability_windows").delete().eq("owner", t.email).gte("starts_at", a).lt("starts_at", b);
-        if (error) throw new Error(error.message);
+      const { data: last } = await admin.from("availability_windows").select("starts_at").order("starts_at", { ascending: false }).limit(1).maybeSingle();
+      const lastDay = last ? ctDay(last.starts_at) : null;
+      const show = (ws: number[][]) => ws.length ? ws.map(([a, b]) => `${ctTime(new Date(a).toISOString())} to ${ctTime(new Date(b).toISOString())}`).join(", ") : "closed";
+      const out: string[] = [];
+      for (const day of [...new Set(rows.map((r) => r.day))].sort()) {
+        const mine = rows.filter((r) => r.day === day).map((r) => [r.a, r.b]);
+        const [lo, hi] = dayBounds(day);
+        const { data: ex } = await admin.from("availability_windows").select("id,starts_at,ends_at").gte("starts_at", lo).lt("starts_at", hi).order("starts_at");
+        const have = (ex || []).map((w: any) => [new Date(w.starts_at).getTime(), new Date(w.ends_at).getTime()]);
+        let next: number[][];
+        let why = "";
+        if (replace) { next = mine; why = " (replaced)"; }
+        else if (have.length) next = have.flatMap(([a, b]) => mine.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b - a >= 30 * 60e3);
+        else if (lastDay && day <= lastDay) { out.push(`- ${ctDayLabel(day)}: stays closed. Nobody else is free that day on the schedule. If you've both agreed, set it again with replace.`); continue; }
+        else { next = mine; why = " (new day, waiting on the other person to merge)"; }
+        const before = show(have), after = show(next);
+        if (before === after && !replace) { out.push(`- ${ctDayLabel(day)}: no change (${after})`); continue; }
+        if (ex?.length) { const { error } = await admin.from("availability_windows").delete().in("id", ex.map((w: any) => w.id)); if (error) throw new Error(error.message); }
+        if (next.length) { const { error } = await admin.from("availability_windows").insert(next.map(([a, b]) => ({ starts_at: new Date(a).toISOString(), ends_at: new Date(b).toISOString(), owner: t.email, note: `Set by ${t.name}` }))); if (error) throw new Error(error.message); }
+        out.push(`- ${ctDayLabel(day)}: ${have.length ? before + " → " : ""}${after}${why}`);
       }
-      const { error } = await admin.from("availability_windows").insert(rows.map((r) => ({ starts_at: r.starts_at, ends_at: r.ends_at, owner: t.email, note: `${t.name}, via assistant` })));
-      if (error) throw new Error(error.message);
-      return `Saved ${t.name}'s availability:\n` + days.map((day) => `- ${ctDayLabel(day)}: ${rows.filter((r) => r.day === day).map((r) => `${ctTime(r.starts_at)} to ${ctTime(r.ends_at)}`).join(", ")}`).join("\n") + "\nAny other dates were left as they were.";
+      return `Updated the shared schedule from ${t.name}'s times:\n${out.join("\n")}`;
     },
   },
   {
-    name: "clear_availability", title: "Clear meeting availability", annotations: DEL,
-    description: "Remove Eric's or Austin's availability for one date or a range of dates (e.g. they're out that day). Other dates stay as they are.",
-    inputSchema: S({ who: str("Whose availability: Eric or Austin"), from: str("First date to clear, YYYY-MM-DD"), to: str("Last date to clear, YYYY-MM-DD. Omit to clear just the first date.") }, ["who", "from"]),
+    name: "clear_availability", title: "Close days on the schedule", annotations: DEL,
+    description: "Close one date or a range on the shared meeting schedule (Eric or Austin can't meet those days), so prospects can't book them. Since the schedule only holds times both are free, this closes it for both.",
+    inputSchema: S({ who: str("Who can't make it: Eric or Austin"), from: str("First date to close, YYYY-MM-DD"), to: str("Last date to close, YYYY-MM-DD. Omit for just the first date.") }, ["who", "from"]),
     run: async ({ who, from, to }) => {
       const t = await teammate(who);
       const a = parseDay(from), b = to ? parseDay(to) : a;
       if (b < a) throw new Error("The last date has to be on or after the first date.");
-      const { data, error } = await admin.from("availability_windows").delete().eq("owner", t.email).gte("starts_at", dayBounds(a)[0]).lt("starts_at", dayBounds(b)[1]).select("id");
+      const { data, error } = await admin.from("availability_windows").delete().gte("starts_at", dayBounds(a)[0]).lt("starts_at", dayBounds(b)[1]).select("id");
       if (error) throw new Error(error.message);
-      return `Cleared ${data?.length || 0} window${data?.length === 1 ? "" : "s"} for ${t.name} ${a === b ? "on " + ctDayLabel(a) : `from ${ctDayLabel(a)} to ${ctDayLabel(b)}`}.`;
+      return `Closed ${a === b ? ctDayLabel(a) : `${ctDayLabel(a)} through ${ctDayLabel(b)}`} for ${t.name} (${data?.length || 0} window${data?.length === 1 ? "" : "s"} removed).`;
     },
   },
   {
@@ -556,7 +548,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Meeting availability: when Eric or Austin says when they're free, save it with set_availability (it replaces that person's windows on those dates; work out the real YYYY-MM-DD dates from today's date first), check it with list_availability, and remove days with clear_availability. The booking page only offers times when both are free. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
+const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Meeting availability is ONE shared schedule of times when Eric and Austin are both free (that's what prospects can book). When either says when they're free, call set_availability: it merges their times with what's already there and keeps only the overlap, so either person can narrow the other's times. Work out real YYYY-MM-DD dates from today's date first. Check it with list_availability; close days with clear_availability. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
 
 // ---------- JSON-RPC ----------
 async function handle(msg: any) {
@@ -565,7 +557,7 @@ async function handle(msg: any) {
   const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   try {
-    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.4.0" }, instructions: INSTRUCTIONS });
+    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.5.0" }, instructions: INSTRUCTIONS });
     if (method === "ping") return ok({});
     if (method === "tools/list") return ok({ tools: TOOLS.map(({ run, ...t }) => t) });
     if (method === "resources/list") return ok({ resources: [] });
