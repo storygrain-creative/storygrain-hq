@@ -115,6 +115,47 @@ async function enroll(person: any, seqRef: string, by: string) {
     ? ` Heads-up: the first email uses a personal opener and ${person.name} doesn't have one, so that line will be blank. Add one with update_person before it sends.` : "";
   return `Added ${person.name}${person.companies ? " (" + person.companies.name + ")" : ""} to ${seq.name}. ${firstSend(seq).text}${warn}`;
 }
+// ---------- availability ----------
+// Each window belongs to one teammate (their HQ login email). The booking page only offers times
+// when everyone who has windows is free, so each person just says when they're free.
+async function teammate(who: string) {
+  const w = clean(who).toLowerCase();
+  const { data } = await admin.from("team_members").select("name,email");
+  const m = (data || []).find((t: any) => t.name.toLowerCase() === w || t.email.toLowerCase() === w);
+  if (!m) throw new Error(`Say whose availability: ${(data || []).map((t: any) => t.name).join(" or ")}.`);
+  return m as { name: string; email: string };
+}
+function parseClock(v: string) {
+  const t = clean(v).toLowerCase().replace(/\./g, "").replace(/\s+/g, "");
+  if (t === "noon") return 12 * 60;
+  if (t === "midnight") return 0;
+  const m = t.match(/^(\d{1,2})(?::(\d{2}))?(am|pm|a|p)?$/);
+  if (!m) throw new Error(`Couldn't read the time "${v}". Use something like 9:00 AM or 14:30.`);
+  let h = Number(m[1]); const min = Number(m[2] || 0); const ap = m[3];
+  if (ap && (h < 1 || h > 12)) throw new Error(`"${v}" isn't a real time.`);
+  if (ap?.startsWith("p") && h !== 12) h += 12;
+  if (ap?.startsWith("a") && h === 12) h = 0;
+  if (!ap && h >= 1 && h <= 6) h += 12; // "3" with no am/pm means 3 PM for a work day
+  if (h > 23 || min > 59) throw new Error(`"${v}" isn't a real time.`);
+  return h * 60 + min;
+}
+function parseDay(v: string) {
+  const t = clean(v);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(t)) return t;
+  throw new Error(`Dates go in as YYYY-MM-DD, e.g. ${today()}. Got "${v}".`);
+}
+// A Central date and minutes-after-midnight to a real instant (handles daylight saving).
+function ctInstant(day: string, mins: number) {
+  const [y, mo, d] = day.split("-").map(Number);
+  const guess = Date.UTC(y, mo - 1, d, Math.floor(mins / 60), mins % 60);
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(guess)).map((x) => [x.type, x.value]));
+  const asCT = Date.UTC(Number(p.year), Number(p.month) - 1, Number(p.day), Number(p.hour) % 24, Number(p.minute));
+  return new Date(guess - (asCT - guess));
+}
+const ctDay = (iso: string) => new Date(iso).toLocaleDateString("en-CA", { timeZone: TZ });
+const ctTime = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
+const ctDayLabel = (day: string) => ctInstant(day, 12 * 60).toLocaleDateString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric" });
+function dayBounds(day: string) { return [ctInstant(day, 0).toISOString(), ctInstant(day, 24 * 60).toISOString()]; }
 async function dealOf(companyId: string) {
   const { data } = await admin.from("deals").select("*").eq("company_id", companyId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
   return data;
@@ -159,6 +200,83 @@ const RW = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 const DEL = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 const TOOLS: Tool[] = [
+  {
+    name: "list_availability", title: "Meeting availability", annotations: RO,
+    description: "Show when Eric and Austin said they're free to meet, day by day, and the times prospects can actually book (only when everyone who has entered availability is free). Times are Central.",
+    inputSchema: S({ who: str("Eric or Austin. Omit for both."), from: str("First date, YYYY-MM-DD. Default today."), to: str("Last date, YYYY-MM-DD. Default: everything ahead.") }),
+    run: async ({ who, from, to }) => {
+      const start = from ? parseDay(from) : today();
+      let q = admin.from("availability_windows").select("starts_at,ends_at,owner").gte("ends_at", dayBounds(start)[0]).order("starts_at");
+      if (to) q = q.lt("starts_at", dayBounds(parseDay(to))[1]);
+      const [{ data: wins }, { data: team }] = await Promise.all([q, admin.from("team_members").select("name,email")]);
+      const nameOf = (e: string | null) => (team || []).find((t: any) => t.email.toLowerCase() === (e || "").toLowerCase())?.name || "Unassigned";
+      const only = who ? (await teammate(who)).email.toLowerCase() : null;
+      const rows = (wins || []).filter((w: any) => !only || (w.owner || "").toLowerCase() === only);
+      if (!rows.length) return only ? `${nameOf(only)} has no availability entered from ${start}${to ? " to " + to : ""}.` : "No availability entered yet.";
+      const owners = [...new Set((wins || []).filter((w: any) => w.owner).map((w: any) => w.owner.toLowerCase()))];
+      const days = [...new Set(rows.map((w: any) => ctDay(w.starts_at)))];
+      const L: string[] = [];
+      for (const day of days) {
+        L.push(`## ${ctDayLabel(day)} (${day})`);
+        const todays = (wins || []).filter((w: any) => ctDay(w.starts_at) === day);
+        for (const o of (only ? [only] : owners)) {
+          const mine = todays.filter((w: any) => (w.owner || "").toLowerCase() === o);
+          L.push(`- ${nameOf(o)}: ${mine.length ? mine.map((w: any) => `${ctTime(w.starts_at)} to ${ctTime(w.ends_at)}`).join(", ") : "nothing entered"}`);
+        }
+        if (!only && owners.length > 1) {
+          // overlap of everyone's windows that day
+          let common: number[][] | null = null;
+          for (const o of owners) {
+            const mine = todays.filter((w: any) => (w.owner || "").toLowerCase() === o).map((w: any) => [new Date(w.starts_at).getTime(), new Date(w.ends_at).getTime()]);
+            common = common === null ? mine : common.flatMap(([a, b]) => mine.map(([c, d]) => [Math.max(a, c), Math.min(b, d)])).filter(([a, b]) => b > a);
+          }
+          L.push(`- Bookable (both free): ${common && common.length ? common.map(([a, b]) => `${ctTime(new Date(a).toISOString())} to ${ctTime(new Date(b).toISOString())}`).join(", ") : "none"}`);
+        }
+      }
+      return L.join("\n");
+    },
+  },
+  {
+    name: "set_availability", title: "Set meeting availability", annotations: RW,
+    description: "Save when Eric or Austin is free to meet prospects. For each date given, this replaces that person's availability on that date with the windows passed (so saying 'Thursday 9 to 2' makes Thursday exactly 9 to 2). Pass several windows for a date to split the day. Dates YYYY-MM-DD; times like 9:00 AM or 14:30, Central. The booking page only offers times when everyone who has entered availability is free.",
+    inputSchema: S({
+      who: str("Whose availability: Eric or Austin"),
+      windows: { type: "array", description: "Free time windows", items: S({ date: str("YYYY-MM-DD"), start: str("Start time, e.g. 9:00 AM"), end: str("End time, e.g. 2:00 PM") }, ["date", "start", "end"]) },
+    }, ["who", "windows"]),
+    run: async ({ who, windows }) => {
+      const t = await teammate(who);
+      if (!Array.isArray(windows) || !windows.length) throw new Error("Give at least one window (date, start, end).");
+      const rows = windows.map((w: any) => {
+        const day = parseDay(w.date), a = parseClock(w.start), b = parseClock(w.end);
+        if (b <= a) throw new Error(`${w.date}: the end (${w.end}) has to be after the start (${w.start}).`);
+        return { day, starts_at: ctInstant(day, a).toISOString(), ends_at: ctInstant(day, b).toISOString() };
+      });
+      const past = rows.find((r) => new Date(r.ends_at) < new Date());
+      if (past) throw new Error(`${past.day} is already over. Only future times can be added.`);
+      const days = [...new Set(rows.map((r) => r.day))].sort();
+      for (const day of days) {
+        const [a, b] = dayBounds(day);
+        const { error } = await admin.from("availability_windows").delete().eq("owner", t.email).gte("starts_at", a).lt("starts_at", b);
+        if (error) throw new Error(error.message);
+      }
+      const { error } = await admin.from("availability_windows").insert(rows.map((r) => ({ starts_at: r.starts_at, ends_at: r.ends_at, owner: t.email, note: `${t.name}, via assistant` })));
+      if (error) throw new Error(error.message);
+      return `Saved ${t.name}'s availability:\n` + days.map((day) => `- ${ctDayLabel(day)}: ${rows.filter((r) => r.day === day).map((r) => `${ctTime(r.starts_at)} to ${ctTime(r.ends_at)}`).join(", ")}`).join("\n") + "\nAny other dates were left as they were.";
+    },
+  },
+  {
+    name: "clear_availability", title: "Clear meeting availability", annotations: DEL,
+    description: "Remove Eric's or Austin's availability for one date or a range of dates (e.g. they're out that day). Other dates stay as they are.",
+    inputSchema: S({ who: str("Whose availability: Eric or Austin"), from: str("First date to clear, YYYY-MM-DD"), to: str("Last date to clear, YYYY-MM-DD. Omit to clear just the first date.") }, ["who", "from"]),
+    run: async ({ who, from, to }) => {
+      const t = await teammate(who);
+      const a = parseDay(from), b = to ? parseDay(to) : a;
+      if (b < a) throw new Error("The last date has to be on or after the first date.");
+      const { data, error } = await admin.from("availability_windows").delete().eq("owner", t.email).gte("starts_at", dayBounds(a)[0]).lt("starts_at", dayBounds(b)[1]).select("id");
+      if (error) throw new Error(error.message);
+      return `Cleared ${data?.length || 0} window${data?.length === 1 ? "" : "s"} for ${t.name} ${a === b ? "on " + ctDayLabel(a) : `from ${ctDayLabel(a)} to ${ctDayLabel(b)}`}.`;
+    },
+  },
   {
     name: "search", title: "Search HQ", annotations: RO,
     description: "Search Storygrain HQ (the CRM) for companies, people and deals by name, email or keyword. Returns ids to pass to fetch.",
@@ -438,7 +556,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
+const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Meeting availability: when Eric or Austin says when they're free, save it with set_availability (it replaces that person's windows on those dates; work out the real YYYY-MM-DD dates from today's date first), check it with list_availability, and remove days with clear_availability. The booking page only offers times when both are free. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
 
 // ---------- JSON-RPC ----------
 async function handle(msg: any) {
@@ -447,7 +565,7 @@ async function handle(msg: any) {
   const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   try {
-    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.3.0" }, instructions: INSTRUCTIONS });
+    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.4.0" }, instructions: INSTRUCTIONS });
     if (method === "ping") return ok({});
     if (method === "tools/list") return ok({ tools: TOOLS.map(({ run, ...t }) => t) });
     if (method === "resources/list") return ok({ resources: [] });
