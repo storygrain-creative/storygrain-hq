@@ -80,13 +80,13 @@ async function signed(d: any) {
   const { deal } = await dealFor(companyId, personId, d, "Website contact form");
   const pdf = d.signed_agreement && (d.signed_agreement.url || d.signed_agreement);
   await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: deal.value || PRICE[d.package] || null, last_contacted: today(),
-    next_step: `Signed the ${d.package || ""} agreement. Confirm billing is set up in Stripe, then schedule the kickoff.` }).eq("id", deal.id);
+    next_step: `Signed the ${d.package || ""} agreement. Set up their client portal (plan, login, billing), then schedule the kickoff.` }).eq("id", deal.id);
   const { data: link } = await admin.from("deal_people").select("person_id").eq("deal_id", deal.id).eq("person_id", personId).maybeSingle();
   if (!link) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: personId });
   await admin.from("notes").insert({ deal_id: deal.id, company_id: companyId, person_id: personId, created_by: "Website", title: `Signed agreement (${d.package || "package"})`,
     body: [`**Signed by** ${d.name}${d.title ? ", " + d.title : ""} for ${d.business}`, `**Package:** ${d.package || ""} ${d.monthly_fee ? "(" + d.monthly_fee + ")" : ""}`, d.start_month ? `**First month:** ${d.start_month}` : "",
       d.signed_at ? `**Signed:** ${d.signed_at}` : "", d.address ? `**Address:** ${d.address}` : "", d.phone ? `**Phone:** ${d.phone}` : "", pdf ? `[Signed PDF](${pdf})` : "", d.agreement_version ? `Agreement ${d.agreement_version}` : ""].filter(Boolean).join("\n\n") });
-  await admin.from("tasks").insert({ title: `Kickoff: ${d.business} signed ${d.package}. Check Stripe billing and schedule the first shoot.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
+  await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: set up their client portal and billing, then schedule the kickoff.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
   return { company_id: companyId, deal_id: deal.id, signed: true };
 }
 
