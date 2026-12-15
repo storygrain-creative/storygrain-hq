@@ -648,6 +648,11 @@ function bindTaskAdd(v, reload) {
 }
 
 /* ---------- companies ---------- */
+// Clickable table headers: shows an arrow on the sorted column. Click again to flip the order.
+function sortMarks(root, key, dir) {
+  $$('th[data-sort]', root).forEach(th => { const on = th.dataset.sort === key; th.classList.add('sortable'); th.setAttribute('aria-sort', on ? (dir > 0 ? 'ascending' : 'descending') : 'none');
+    th.dataset.arrow = on ? (dir > 0 ? ' \u2191' : ' \u2193') : ''; });
+}
 async function companies() {
   const v = shell('companies', 'Companies', `<button class="btn" id="nc">+ New company</button>`, () => companyForm());
   $('#nc').onclick = () => companyForm();
@@ -666,17 +671,21 @@ async function companies() {
   const statusOf = (x) => dl[x.id] ? dl[x.id].stage : outOf[x.id] ? OUT_LABEL[outOf[x.id]] : 'No deal or outreach';
   const STATUS_ORDER = [...Object.keys(STAGE_COLOR).filter(k => k !== 'Outreach'), ...Object.values(OUT_LABEL), 'No deal or outreach'];
   const present = STATUS_ORDER.filter(st => c.some(x => statusOf(x) === st));
-  const SORTS = [['name','Name A to Z'],['status','Status'],['newest','Newest first'],['oldest','Oldest first'],['people','Most people'],['location','Location']];
+  const SORTS = [['name','Name'],['status','Status'],['newest','Newest first'],['oldest','Oldest first'],['people','Most people'],['location','Location'],['domain','Domain']];
   const ss = (k, d) => { try { return sessionStorage.getItem(k) || d; } catch { return d; } };
+  let dir = ss('coDir', '1') === '-1' ? -1 : 1;
   const draw = () => {
     const t = $('#f', v).value.toLowerCase(), tag = $('#tg', v).value, st = $('#st', v).value, sort = $('#so', v).value;
-    try { sessionStorage.setItem('coStatus', st); sessionStorage.setItem('coSort', sort); } catch {}
+    try { sessionStorage.setItem('coStatus', st); sessionStorage.setItem('coSort', sort); sessionStorage.setItem('coDir', String(dir)); } catch {}
+    sortMarks(v, sort, dir);
     $('#clr', v).hidden = !(t || tag || st);
     const byName = (a, b) => a.name.localeCompare(b.name);
     const cmp = { name: byName, status: (a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)) || byName(a, b),
       newest: (a, b) => String(b.created_at).localeCompare(String(a.created_at)), oldest: (a, b) => String(a.created_at).localeCompare(String(b.created_at)),
-      people: (a, b) => (ppl[b.id] || 0) - (ppl[a.id] || 0) || byName(a, b), location: (a, b) => (a.location || '~').localeCompare(b.location || '~') || byName(a, b) }[sort] || byName;
-    const rows = c.filter(x => (!t || [x.name, x.domain, x.location, x.description, ...(x.tags || [])].join(' ').toLowerCase().includes(t)) && (!tag || (x.tags || []).includes(tag)) && (!st || statusOf(x) === st)).sort(cmp);
+      people: (a, b) => (ppl[b.id] || 0) - (ppl[a.id] || 0) || byName(a, b), location: (a, b) => (a.location || '~').localeCompare(b.location || '~') || byName(a, b),
+      domain: (a, b) => (a.domain || '~').localeCompare(b.domain || '~') || byName(a, b) }[sort] || byName;
+    const cmp0 = cmp; const cmpD = (a, b) => dir * cmp0(a, b);
+    const rows = c.filter(x => (!t || [x.name, x.domain, x.location, x.description, ...(x.tags || [])].join(' ').toLowerCase().includes(t)) && (!tag || (x.tags || []).includes(tag)) && (!st || statusOf(x) === st)).sort(cmpD);
     $('#tb', v).innerHTML = rows.map(x => `<tr class="click" data-go="#/companies/${x.id}">
       <td><b>${esc(x.name)}</b>${x.client_group ? `<div class="muted" style="font-size:12px">${esc(x.client_group)}</div>` : ''}${(x.tags || []).length ? `<div class="tags" style="margin-top:5px">${x.tags.map(g => `<span class="tag">${esc(g)}</span>`).join('')}</div>` : ''}</td>
       <td class="muted only-d">${esc(x.domain || '')}</td><td class="muted">${esc(x.location || '')}</td>
@@ -689,8 +698,9 @@ async function companies() {
     <select id="tg"><option value="">All tags</option>${allTags.map(g => `<option>${esc(g)}</option>`).join('')}</select>
     <select id="so" aria-label="Sort">${SORTS.map(([k, l]) => `<option value="${k}" ${k === ss('coSort', 'name') ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select>
     <button class="link" id="clr" style="font-size:13px" hidden>Clear filters</button><span class="mono muted only-d" id="cnt"></span></div>
-    <table class="resp"><thead><tr><th>Name</th><th class="only-d">Domain</th><th>Location</th><th>People</th><th>Deal</th></tr></thead><tbody id="tb"></tbody></table>`;
-  $('#f', v).oninput = draw; $('#tg', v).onchange = draw; $('#st', v).onchange = draw; $('#so', v).onchange = draw;
+    <table class="resp"><thead><tr><th data-sort="name">Name</th><th class="only-d" data-sort="domain">Domain</th><th data-sort="location">Location</th><th data-sort="people">People</th><th data-sort="status">Status</th></tr></thead><tbody id="tb"></tbody></table>`;
+  $('#f', v).oninput = draw; $('#tg', v).onchange = draw; $('#st', v).onchange = draw; $('#so', v).onchange = () => { dir = 1; draw(); };
+  $$('th[data-sort]', v).forEach(th => th.onclick = () => { const k = th.dataset.sort; dir = $('#so', v).value === k ? -dir : 1; $('#so', v).value = k; draw(); });
   $('#clr', v).onclick = () => { $('#f', v).value = ''; $('#tg', v).value = ''; $('#st', v).value = ''; draw(); };
   draw();
 }
@@ -1041,7 +1051,12 @@ async function sequencePage(id) {
   const STATES = [['active','Active'],['replied','Replied'],['unsubscribed','Unsubscribed'],['bounced','Bounced'],['paused','Paused'],['finished','Finished, no reply'],['stopped','Stopped']];
   const fkey = 'seqFilter:' + id, filt = sessionStorage.getItem(fkey) || '';
   const counts = {}; enr.forEach(e => { const k = stateOf(e); counts[k] = (counts[k] || 0) + 1; });
-  const rows = enr.filter(e => !filt || stateOf(e) === filt).map(e => ({ e, n: nextSend(e, seq) })).sort((a, b) => (a.n?.at || 9e15) - (b.n?.at || 9e15) || a.e.people.name.localeCompare(b.e.people.name));
+  const skey = 'seqSort', sort = sessionStorage.getItem(skey) || 'next', sdir = sessionStorage.getItem(skey + 'Dir') === '-1' ? -1 : 1;
+  const byP = (a, b) => a.e.people.name.localeCompare(b.e.people.name);
+  const SCMP = { next: (a, b) => (a.n?.at || 9e15) - (b.n?.at || 9e15) || byP(a, b), person: byP,
+    company: (a, b) => (a.e.people.companies?.name || '~').localeCompare(b.e.people.companies?.name || '~') || byP(a, b),
+    status: (a, b) => stateOf(a.e).localeCompare(stateOf(b.e)) || byP(a, b), sent: (a, b) => a.e.steps_sent - b.e.steps_sent || byP(a, b) };
+  const rows = enr.filter(e => !filt || stateOf(e) === filt).map(e => ({ e, n: nextSend(e, seq) })).sort((a, b) => sdir * (SCMP[sort] || SCMP.next)(a, b));
   // Either of you can edit; editing the other person's live sequence asks once per visit.
   const owner = seq.sender, live = enr.filter(e => e.status === 'active').length;
   let okd = !owner || owner === me() || (!seq.sending_enabled && !live);
@@ -1068,7 +1083,7 @@ async function sequencePage(id) {
     tp.innerHTML = `<div class="toolbar"><select id="add" style="min-width:300px"><option value="">+ Enroll someone…</option>${ppl.filter(p => p.email && !enrolled.has(p.id)).map(p => `<option value="${p.id}">${esc(p.name)}${p.companies ? ' · ' + esc(p.companies.name) : ''}</option>`).join('')}</select>
       <select id="filt" aria-label="Show"><option value="">Everyone (${enr.length})</option>${STATES.filter(([k]) => counts[k] || k === filt).map(([k, l]) => `<option value="${k}" ${k === filt ? 'selected' : ''}>${l} (${counts[k] || 0})</option>`).join('')}</select>
       ${filt ? '<button class="link" id="clearf" style="font-size:13px">Show everyone</button>' : ''}</div>
-    <table class="resp"><thead><tr><th>Person</th><th>Status</th><th>Sent</th><th>Next email</th><th></th></tr></thead><tbody>
+    <table class="resp"><thead><tr><th data-sort="person">Person</th><th data-sort="status">Status</th><th data-sort="sent">Sent</th><th data-sort="next">Next email</th><th></th></tr></thead><tbody>
     ${rows.map(({ e, n }) => `<tr><td><a href="#/people/${e.people.id}"><b>${esc(e.people.name)}</b></a><div class="muted" style="font-size:12px">${esc(e.people.companies?.name || '')}${e.enrolled_by ? ' · added by ' + esc(e.enrolled_by) : ''}</div></td>
       <td><span class="pill ${e.status === 'replied' ? 'dark' : e.status === 'active' ? 'sage' : ''}">${esc(stateOf(e))}</span></td>
       <td data-l="Sent">${e.steps_sent} of ${steps.length}${e.last_error ? `<div style="color:var(--error);font-size:12px">${esc(e.last_error)}</div>` : ''}</td>
@@ -1077,6 +1092,8 @@ async function sequencePage(id) {
     ${rows.length ? '' : `<tr><td class="empty" colspan="5">Nobody here${filt ? ' with that status' : ' yet'}.</td></tr>`}
     </tbody></table>`;
     $('#filt', tp).onchange = (e) => { sessionStorage.setItem(fkey, e.target.value); sequencePage(id); };
+    sortMarks(tp, sort, sdir);
+    $$('th[data-sort]', tp).forEach(th => th.onclick = () => { const k = th.dataset.sort; sessionStorage.setItem(skey + 'Dir', k === sort ? String(-sdir) : '1'); sessionStorage.setItem(skey, k); sequencePage(id); });
     const cf = $('#clearf', tp); if (cf) cf.onclick = () => { sessionStorage.removeItem(fkey); sequencePage(id); };
     $('#add', tp).onchange = async (e) => { if (!e.target.value) return; if (!guard()) { e.target.value = ''; return; } await q(sb.from('enrollments').insert({ sequence_id: id, person_id: e.target.value })); toast('Enrolled'); sequencePage(id); };
     bindEnrollActions(tp, () => sequencePage(id));
