@@ -14,8 +14,9 @@ const TOUCHES = ["Call", "Text", "In person", "Social DM", "Voicemail", "Other"]
 const BY = "Assistant";
 // Bump VERSION whenever a tool is added, removed or changed, and add a line to CHANGES.
 // Claude and ChatGPT save the tool list when they connect, so a new version means: disconnect and reconnect.
-const VERSION = "1.6.0";
+const VERSION = "1.7.0";
 const CHANGES = [
+  "1.7.0 (Dec 15, 2026): the first outreach email now waits 10 minutes after enrolling, so there's time to fix a name or opener with update_person.",
   "1.6.0 (Dec 15, 2026): connector_version tool, so you can check which version you're on and whether your chat is missing tools.",
   "1.5.0 (Dec 14, 2026): set, list and clear meeting availability (one shared schedule for Eric and Austin).",
 ];
@@ -101,11 +102,12 @@ function firstSend(seq: any) {
   if (!seq.sending_enabled) return { when: null, text: `Sending is turned off for ${seq.name}, so nothing goes out until someone switches it on in HQ (Outreach page).` };
   const parts = (d: Date) => Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: TZ, weekday: "short", hour: "numeric", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
   const open = (d: Date) => { const p = parts(d); const h = Number(p.hour) % 24; return !["Sat", "Sun"].includes(p.weekday) && h >= 9 && h < 17; };
-  const now = new Date();
-  if (!seq.respect_window || open(now)) return { when: now, text: `The first email goes out within about 5 minutes.` };
-  let t = new Date(Math.ceil(now.getTime() / 9e5) * 9e5);
+  const ready = new Date(Date.now() + 10 * 60000); // outreach-run holds the first email 10 minutes after enrollment
+  const fix = " Until then you can fix their name, email or opener with update_person.";
+  if (!seq.respect_window || open(ready)) return { when: ready, text: `The first email goes out in about 10 to 15 minutes (around ${fmtWhen(ready.toISOString()).split(", ").pop()} Central).${fix}` };
+  let t = new Date(Math.ceil(ready.getTime() / 9e5) * 9e5);
   for (let i = 0; i < 24 * 4 * 8 && !open(t); i++) t = new Date(t.getTime() + 9e5);
-  return { when: t, text: `The first email goes out ${fmtWhen(t.toISOString())} Central, when the sending window opens (weekdays 9 to 5).` };
+  return { when: t, text: `The first email goes out ${fmtWhen(t.toISOString())} Central, when the sending window opens (weekdays 9 to 5).${fix}` };
 }
 async function enroll(person: any, seqRef: string, by: string) {
   if (!person.email) throw new Error(`${person.name} has no email, so they can't be added to a sequence.`);

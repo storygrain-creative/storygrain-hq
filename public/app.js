@@ -123,7 +123,7 @@ function nextSend(enr, seq) {
   const steps = stepsOf(seq);
   const next = steps[enr.steps_sent];
   if (!next) return null;
-  if (!enr.last_sent_at) return { step: next, at: new Date() };
+  if (!enr.last_sent_at) return { step: next, at: new Date(Math.max(Date.now(), new Date(enr.enrolled_at).getTime() + 10 * 60000)) }; // first email waits 10 min
   return { step: next, at: addBusinessDays(enr.last_sent_at, next.wait_business_days) };
 }
 function fill(tpl, person, enr) {
@@ -1013,7 +1013,12 @@ async function sequencePage(id) {
   setTitle(seq.name);
   const steps = stepsOf(seq);
   const tab = sessionStorage.getItem('seqTab') || 'people';
-  const rows = enr.map(e => ({ e, n: nextSend(e, seq) })).sort((a, b) => (a.n?.at || 9e15) - (b.n?.at || 9e15));
+  // Status filter: active, replied, unsubscribed, bounced, paused, finished, other stopped
+  const stateOf = (e) => e.status === 'exited' ? (/unsub/i.test(e.last_error || '') ? 'unsubscribed' : /bounce/i.test(e.last_error || '') ? 'bounced' : 'stopped') : e.status;
+  const STATES = [['active','Active'],['replied','Replied'],['unsubscribed','Unsubscribed'],['bounced','Bounced'],['paused','Paused'],['finished','Finished, no reply'],['stopped','Stopped']];
+  const fkey = 'seqFilter:' + id, filt = sessionStorage.getItem(fkey) || '';
+  const counts = {}; enr.forEach(e => { const k = stateOf(e); counts[k] = (counts[k] || 0) + 1; });
+  const rows = enr.filter(e => !filt || stateOf(e) === filt).map(e => ({ e, n: nextSend(e, seq) })).sort((a, b) => (a.n?.at || 9e15) - (b.n?.at || 9e15) || a.e.people.name.localeCompare(b.e.people.name));
   // Either of you can edit; editing the other person's live sequence asks once per visit.
   const owner = seq.sender, live = enr.filter(e => e.status === 'active').length;
   let okd = !owner || owner === me() || (!seq.sending_enabled && !live);
@@ -1037,20 +1042,25 @@ async function sequencePage(id) {
   };
   if (tab === 'people') {
     const enrolled = new Set(enr.map(e => e.person_id));
-    tp.innerHTML = `<div class="toolbar"><select id="add" style="min-width:300px"><option value="">+ Enroll someone…</option>${ppl.filter(p => p.email && !enrolled.has(p.id)).map(p => `<option value="${p.id}">${esc(p.name)}${p.companies ? ' · ' + esc(p.companies.name) : ''}</option>`).join('')}</select></div>
+    tp.innerHTML = `<div class="toolbar"><select id="add" style="min-width:300px"><option value="">+ Enroll someone…</option>${ppl.filter(p => p.email && !enrolled.has(p.id)).map(p => `<option value="${p.id}">${esc(p.name)}${p.companies ? ' · ' + esc(p.companies.name) : ''}</option>`).join('')}</select>
+      <select id="filt" aria-label="Show"><option value="">Everyone (${enr.length})</option>${STATES.filter(([k]) => counts[k] || k === filt).map(([k, l]) => `<option value="${k}" ${k === filt ? 'selected' : ''}>${l} (${counts[k] || 0})</option>`).join('')}</select>
+      ${filt ? '<button class="link" id="clearf" style="font-size:13px">Show everyone</button>' : ''}</div>
     <table class="resp"><thead><tr><th>Person</th><th>Status</th><th>Sent</th><th>Next email</th><th></th></tr></thead><tbody>
     ${rows.map(({ e, n }) => `<tr><td><a href="#/people/${e.people.id}"><b>${esc(e.people.name)}</b></a><div class="muted" style="font-size:12px">${esc(e.people.companies?.name || '')}${e.enrolled_by ? ' · added by ' + esc(e.enrolled_by) : ''}</div></td>
-      <td><span class="pill ${e.status === 'replied' ? 'dark' : e.status === 'active' ? 'sage' : ''}">${esc(e.status)}</span></td>
+      <td><span class="pill ${e.status === 'replied' ? 'dark' : e.status === 'active' ? 'sage' : ''}">${esc(stateOf(e))}</span></td>
       <td data-l="Sent">${e.steps_sent} of ${steps.length}${e.last_error ? `<div style="color:var(--error);font-size:12px">${esc(e.last_error)}</div>` : ''}</td>
       <td data-l="Next email">${n ? `Step ${n.step.position} · ${fmtDateLong(n.at)}` : '<span class="muted">—</span>'}</td>
       <td style="white-space:nowrap">${e.status === 'active' ? `<button class="btn sm ghost" data-st="${e.id}:replied">Replied</button> <button class="btn sm ghost" data-st="${e.id}:paused">Pause</button>` : e.status === 'paused' ? `<button class="btn sm ghost" data-st="${e.id}:active">Resume</button>` : ''}</td></tr>`).join('')}
+    ${rows.length ? '' : `<tr><td class="empty" colspan="5">Nobody here${filt ? ' with that status' : ' yet'}.</td></tr>`}
     </tbody></table>`;
+    $('#filt', tp).onchange = (e) => { sessionStorage.setItem(fkey, e.target.value); sequencePage(id); };
+    const cf = $('#clearf', tp); if (cf) cf.onclick = () => { sessionStorage.removeItem(fkey); sequencePage(id); };
     $('#add', tp).onchange = async (e) => { if (!e.target.value) return; if (!guard()) { e.target.value = ''; return; } await q(sb.from('enrollments').insert({ sequence_id: id, person_id: e.target.value })); toast('Enrolled'); sequencePage(id); };
     bindEnrollActions(tp, () => sequencePage(id));
   } else {
     const sample = enr.find(e => e.people.personal_opener)?.people || enr[0]?.people || { name: 'Jordan Sample', companies: { name: 'Sample Co.' } };
     tp.innerHTML = `<div class="grid g2"><div>${steps.map((s, i) => `
-      ${i ? `<div class="wait">Wait <input type="number" min="0" value="${s.wait_business_days}" data-wait="${s.id}"> business days</div>` : '<div class="wait">Sends right after enrollment</div>'}
+      ${i ? `<div class="wait">Wait <input type="number" min="0" value="${s.wait_business_days}" data-wait="${s.id}"> business days</div>` : '<div class="wait">Sends 10 minutes after enrollment (time to fix a name or opener)</div>'}
       <div class="step"><div class="hd"><b>Step ${s.position}</b>${s.updated_by ? `<span class="mono muted" style="font-size:10.5px;margin-left:10px">Edited by ${esc(s.updated_by)} · ${fmtDate(s.updated_at)}</span>` : ''}<span class="sp" style="flex:1"></span><button class="btn sm ghost" data-pv="${s.id}">Preview</button></div>
         <input value="${esc(s.subject)}" data-subj="${s.id}" aria-label="Subject">
         <textarea data-body="${s.id}" aria-label="Email body" style="margin-top:8px">${esc(s.body)}</textarea>

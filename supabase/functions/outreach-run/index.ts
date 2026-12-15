@@ -1,6 +1,8 @@
 // Sends due outreach emails from hello@storygrain.co and stops on reply.
 // Called every 5 minutes by pg_cron (x-cron-token header). Also serves unsubscribe links (?unsub=<enrollment id>).
 import { createClient } from "npm:@supabase/supabase-js@2";
+// The first email waits this long after someone is enrolled, so there's time to fix a name or opener.
+const FIRST_SEND_DELAY_MIN = 10;
 
 const TEAM = "hello@storygrain.co";
 const FN_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/outreach-run`;
@@ -303,7 +305,7 @@ async function run() {
       const step = steps[e.steps_sent];
       if (!step) { await admin.from("enrollments").update({ status: "finished" }).eq("id", e.id); continue; }
       const base = e.last_sent_at ? new Date(e.last_sent_at) : new Date(e.enrolled_at);
-      const due = e.steps_sent === 0 ? base : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days);
+      const due = e.steps_sent === 0 ? new Date(base.getTime() + FIRST_SEND_DELAY_MIN * 60000) : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days);
       if (due > now) continue;
       if (seq.respect_window && !inWindow(now)) continue;
       if (e.steps_sent > 0 && !e.gmail_thread_id) { await admin.from("enrollments").update({ last_error: "Earlier steps were sent outside HQ, so there's no thread to follow up in." }).eq("id", e.id); continue; }
