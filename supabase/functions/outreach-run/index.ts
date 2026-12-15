@@ -244,11 +244,12 @@ async function syncCalendar(token: string, log: any[]) {
       companyId = person?.company_id || (!FREEMAIL.test("@" + dom + ".") ? byDomain.get(dom) : undefined);
       if (companyId) break;
     }
-    if (!companyId) continue;
-    const { data: deal } = await admin.from("deals").select("id").eq("company_id", companyId).order("updated_at", { ascending: false }).limit(1).maybeSingle();
-    const g0 = guests.find((g: any) => byEmail.get(g.email)?.company_id === companyId) || guests[0];
-    await admin.from("bookings").insert({ source: "calendar", gcal_event_id: ev.id, company_id: companyId, deal_id: deal?.id || null, person_id: person?.id || null,
-      name: person?.name || g0?.name || g0?.email || "Calendar guest", email: g0?.email || "", address: ev.location || null, title: ev.summary || null,
+    // Every timed event on the Storygrain calendar comes into HQ (and the calendar feed).
+    // Ones with a guest we know land on that company; the rest (lawyer, internal) stand alone.
+    const { data: deal } = companyId ? await admin.from("deals").select("id").eq("company_id", companyId).order("updated_at", { ascending: false }).limit(1).maybeSingle() : { data: null };
+    const g0 = (companyId && guests.find((g: any) => byEmail.get(g.email)?.company_id === companyId)) || guests[0];
+    await admin.from("bookings").insert({ source: "calendar", gcal_event_id: ev.id, company_id: companyId || null, deal_id: deal?.id || null, person_id: person?.id || null,
+      name: person?.name || g0?.name || g0?.email || ev.summary || "Storygrain", email: g0?.email || "", address: ev.location || null, title: ev.summary || null,
       starts_at: new Date(start).toISOString(), ends_at: new Date(end).toISOString(), status: "booked", mileage_done: false });
     added++;
   }
