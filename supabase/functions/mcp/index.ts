@@ -12,6 +12,13 @@ const PKGS = ["Starter", "Standard", "Full", "Website project", "Undecided"];
 const SOURCES = ["Website contact form", "Content Check", "Cold outreach", "Referral", "Personal connection"];
 const TOUCHES = ["Call", "Text", "In person", "Social DM", "Voicemail", "Other"];
 const BY = "Assistant";
+// Bump VERSION whenever a tool is added, removed or changed, and add a line to CHANGES.
+// Claude and ChatGPT save the tool list when they connect, so a new version means: disconnect and reconnect.
+const VERSION = "1.6.0";
+const CHANGES = [
+  "1.6.0 (Dec 15, 2026): connector_version tool, so you can check which version you're on and whether your chat is missing tools.",
+  "1.5.0 (Dec 14, 2026): set, list and clear meeting availability (one shared schedule for Eric and Austin).",
+];
 const cors = { "access-control-allow-origin": "*", "access-control-allow-headers": "*", "access-control-allow-methods": "POST, GET, OPTIONS, DELETE", "access-control-expose-headers": "mcp-session-id" };
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const fmtWhen = (d: string) => new Date(d).toLocaleString("en-US", { timeZone: TZ, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -200,6 +207,12 @@ const RW = { readOnlyHint: false, destructiveHint: false, openWorldHint: false }
 const DEL = { readOnlyHint: false, destructiveHint: true, openWorldHint: false };
 
 const TOOLS: Tool[] = [
+  {
+    name: "connector_version", title: "Connector version", annotations: RO,
+    description: "Which version of the Storygrain HQ connector is live, what changed recently, and every tool it has. Compare that list to the HQ tools this chat can use: if any are missing, the chat has an old copy and the person should disconnect and reconnect Storygrain HQ in their connector settings.",
+    inputSchema: S({}),
+    run: async () => `Storygrain HQ connector v${VERSION} is live.\n\nRecent changes:\n${CHANGES.map((c) => "- " + c).join("\n")}\n\nTools in this version (${TOOLS.length}): ${TOOLS.map((t) => t.name).join(", ")}.\n\nIf this chat can't use every tool listed, it has an old copy: disconnect and reconnect Storygrain HQ to update.`,
+  },
   {
     name: "list_availability", title: "Meeting availability", annotations: RO,
     description: "Show the shared meeting schedule: the times Eric and Austin are BOTH free, which is exactly what prospects can book on the booking page. Times are Central.",
@@ -548,7 +561,7 @@ const TOOLS: Tool[] = [
   },
 ];
 
-const INSTRUCTIONS = `Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Meeting availability is ONE shared schedule of times when Eric and Austin are both free (that's what prospects can book). When either says when they're free, call set_availability: it merges their times with what's already there and keeps only the overlap, so either person can narrow the other's times. Work out real YYYY-MM-DD dates from today's date first. Check it with list_availability; close days with clear_availability. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
+const INSTRUCTIONS = `Storygrain HQ connector v${VERSION}. If someone asks which version they have or whether they need to update, call connector_version. Storygrain HQ is the CRM for Storygrain Creative, a two-person content studio (Eric Wendt and Austin Asay) in the Omaha area. Every company is the hub: its deal, people, tasks, meetings, deliverables, notes and email. Deal stages: ${STAGES.join(" → ")}. Companies we are cold-emailing have no deal yet; one is created at Lead when they reply, book or fill out a website form. Content packages are monthly; Website project values are a one-time fee. Use search then fetch to look things up. If a company isn't in HQ yet, create it with create_company before adding notes or tasks. Notes can be changed with edit_note and removed with delete_note (confirm deletes first). To start outreach: create_company (or add_person) with the contact's personal opener and a sequence, or use enroll_in_sequence; the reply says when the first email goes out. Fix company or contact details with update_company and update_person. Meeting availability is ONE shared schedule of times when Eric and Austin are both free (that's what prospects can book). When either says when they're free, call set_availability: it merges their times with what's already there and keeps only the overlap, so either person can narrow the other's times. Work out real YYYY-MM-DD dates from today's date first. Check it with list_availability; close days with clear_availability. Write tools add to HQ immediately, so confirm the company before writing. Times are US Central.`;
 
 // ---------- JSON-RPC ----------
 async function handle(msg: any) {
@@ -557,7 +570,7 @@ async function handle(msg: any) {
   const ok = (result: any) => ({ jsonrpc: "2.0", id, result });
   const fail = (code: number, message: string) => ({ jsonrpc: "2.0", id, error: { code, message } });
   try {
-    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: "1.5.0" }, instructions: INSTRUCTIONS });
+    if (method === "initialize") return ok({ protocolVersion: params?.protocolVersion || "2025-06-18", capabilities: { tools: { listChanged: false } }, serverInfo: { name: "storygrain-hq", title: "Storygrain HQ", version: VERSION }, instructions: INSTRUCTIONS });
     if (method === "ping") return ok({});
     if (method === "tools/list") return ok({ tools: TOOLS.map(({ run, ...t }) => t) });
     if (method === "resources/list") return ok({ resources: [] });
