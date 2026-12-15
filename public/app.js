@@ -1153,16 +1153,18 @@ async function schedule() {
     q(sb.from('bookings').select('*, companies(id,name)').gte('ends_at', now).eq('status', 'booked').order('starts_at')),
   ]);
   if (!v.isConnected) return;
+  const winDays = [...new Set(wins.map(w => fmtD(w.starts_at)))];
   const days = [...Array(14)].map((_, i) => new Date(Date.now() + (i + 1) * 864e5)).filter(d => !['Sat', 'Sun'].includes(d.toLocaleDateString('en-US', { weekday: 'short', timeZone: CT })));
   v.innerHTML = `<div style="display:flex;justify-content:flex-end;gap:12px;align-items:center;margin-bottom:14px"><span class="muted" style="font-size:13px">For someone who isn't in HQ yet</span><button class="btn sm" id="genlink">${icon('schedule').replace('<svg', '<svg width="15" height="15"')} Booking link</button></div><div class="grid g2">
-    <div class="card"><h2>Open times for booking<span class="mono">next 2 weeks</span></h2>
-      <p class="muted" style="margin:0 0 12px;font-size:13.5px">Booking links only offer times inside these windows. HQ also skips anything on the Storygrain calendar, keeps an hour clear around every meeting, and needs 24 hours' notice.</p>
+    <div class="card"><h2>Open times for booking<span class="mono">${winDays.length} days</span></h2>
+      <p class="muted" style="margin:0 0 12px;font-size:13.5px">Prospects can book inside these times, with 24 hours' notice and an hour clear around each meeting.</p>
       <form id="wf" style="display:grid;grid-template-columns:1.4fr 1fr 1fr auto;gap:8px;align-items:end">
         <div><label class="mono muted" for="wd">Day</label><select class="input" id="wd" style="width:100%">${days.map(d => `<option value="${d.toLocaleDateString('en-CA', { timeZone: CT })}">${d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: CT })}</option>`).join('')}</select></div>
         <div><label class="mono muted" for="ws">From</label><input class="input" id="ws" type="time" value="09:00" style="width:100%"></div>
         <div><label class="mono muted" for="we">To</label><input class="input" id="we" type="time" value="16:00" style="width:100%"></div>
         <button class="btn">Add</button></form>
-      <div class="rows" style="margin-top:14px">${wins.map(w => `<div style="display:flex;align-items:center;gap:10px"><b style="flex:1">${fmtD(w.starts_at)}</b><span>${fmtT(w.starts_at)} – ${fmtT(w.ends_at)}</span><button class="btn sm ghost" data-delw="${w.id}" aria-label="Remove">Remove</button></div>`).join('') || '<div class="empty">No open times yet. Add the windows that work for both of you.</div>'}</div>
+      <div class="rows" style="margin-top:14px">${wins.map(w => `<div style="display:flex;align-items:center;gap:10px"${winDays.indexOf(fmtD(w.starts_at)) >= 3 ? ' data-morewin hidden' : ''}><b style="flex:1">${fmtD(w.starts_at)}</b><span>${fmtT(w.starts_at)} – ${fmtT(w.ends_at)}</span><button class="btn sm ghost" data-delw="${w.id}" aria-label="Remove">Remove</button></div>`).join('') || '<div class="empty">No open times yet. Add the windows that work for both of you.</div>'}</div>
+      ${winDays.length > 3 ? `<button class="btn sm ghost" id="winmore" aria-expanded="false" style="margin-top:10px;width:100%">See all ${winDays.length} days</button>` : ''}
     </div>
     <div class="card"><h2>Booked meetings<span class="mono">${books.length}</span></h2><div class="rows">
       ${books.map(b => meetingRow(b, true)).join('') || '<div class="empty">Nothing booked yet.</div>'}</div></div></div>`;
@@ -1177,6 +1179,13 @@ async function schedule() {
     toast('Added'); schedule();
   };
   $$('[data-delw]', v).forEach(b => b.onclick = async () => { await q(sb.from('availability_windows').delete().eq('id', b.dataset.delw)); schedule(); });
+  const more = $('#winmore', v);
+  if (more) more.onclick = () => {
+    const open = more.getAttribute('aria-expanded') !== 'true';
+    $$('[data-morewin]', v).forEach(r => { r.hidden = !open; });
+    more.setAttribute('aria-expanded', String(open));
+    more.textContent = open ? 'Show less' : `See all ${winDays.length} days`;
+  };
 }
 async function bookingLink(dealId, personId, personEmail, companyName) {
   const [link] = await q(sb.from('booking_links').insert({ deal_id: dealId, person_id: personId || null, label: companyName }).select());
