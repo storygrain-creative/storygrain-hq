@@ -656,20 +656,43 @@ async function companies() {
   p.forEach(x => { if (x.company_id) ppl[x.company_id] = (ppl[x.company_id] || 0) + 1; });
   d.forEach(x => { if (x.company_id) dl[x.company_id] = x; });
   const allTags = [...new Set(c.flatMap(x => x.tags || []))].sort();
+  // Status: the deal stage if there is one, otherwise where their outreach stands.
+  const OUT_RANK = { active: 6, replied: 5, paused: 4, finished: 3, bounced: 2, unsubscribed: 1, stopped: 0 };
+  const OUT_LABEL = { active: 'Outreach', replied: 'Replied to outreach', paused: 'Outreach paused', finished: 'Outreach finished, no reply', bounced: 'Bounced', unsubscribed: 'Unsubscribed', stopped: 'Outreach stopped' };
+  const outOf = {};
+  en.forEach(e => { const id = e.people?.companies?.id; if (!id) return;
+    const k = e.status === 'exited' ? (/unsub/i.test(e.last_error || '') ? 'unsubscribed' : /bounce/i.test(e.last_error || '') ? 'bounced' : 'stopped') : e.status;
+    if (OUT_RANK[k] === undefined) return; if (!outOf[id] || OUT_RANK[k] > OUT_RANK[outOf[id]]) outOf[id] = k; });
+  const statusOf = (x) => dl[x.id] ? dl[x.id].stage : outOf[x.id] ? OUT_LABEL[outOf[x.id]] : 'No deal or outreach';
+  const STATUS_ORDER = [...Object.keys(STAGE_COLOR).filter(k => k !== 'Outreach'), ...Object.values(OUT_LABEL), 'No deal or outreach'];
+  const present = STATUS_ORDER.filter(st => c.some(x => statusOf(x) === st));
+  const SORTS = [['name','Name A to Z'],['status','Status'],['newest','Newest first'],['oldest','Oldest first'],['people','Most people'],['location','Location']];
+  const ss = (k, d) => { try { return sessionStorage.getItem(k) || d; } catch { return d; } };
   const draw = () => {
-    const t = $('#f', v).value.toLowerCase(), tag = $('#tg', v).value;
-    const rows = c.filter(x => (!t || [x.name, x.domain, x.location, x.description, ...(x.tags || [])].join(' ').toLowerCase().includes(t)) && (!tag || (x.tags || []).includes(tag)));
+    const t = $('#f', v).value.toLowerCase(), tag = $('#tg', v).value, st = $('#st', v).value, sort = $('#so', v).value;
+    try { sessionStorage.setItem('coStatus', st); sessionStorage.setItem('coSort', sort); } catch {}
+    $('#clr', v).hidden = !(t || tag || st);
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const cmp = { name: byName, status: (a, b) => STATUS_ORDER.indexOf(statusOf(a)) - STATUS_ORDER.indexOf(statusOf(b)) || byName(a, b),
+      newest: (a, b) => String(b.created_at).localeCompare(String(a.created_at)), oldest: (a, b) => String(a.created_at).localeCompare(String(b.created_at)),
+      people: (a, b) => (ppl[b.id] || 0) - (ppl[a.id] || 0) || byName(a, b), location: (a, b) => (a.location || '~').localeCompare(b.location || '~') || byName(a, b) }[sort] || byName;
+    const rows = c.filter(x => (!t || [x.name, x.domain, x.location, x.description, ...(x.tags || [])].join(' ').toLowerCase().includes(t)) && (!tag || (x.tags || []).includes(tag)) && (!st || statusOf(x) === st)).sort(cmp);
     $('#tb', v).innerHTML = rows.map(x => `<tr class="click" data-go="#/companies/${x.id}">
       <td><b>${esc(x.name)}</b>${x.client_group ? `<div class="muted" style="font-size:12px">${esc(x.client_group)}</div>` : ''}${(x.tags || []).length ? `<div class="tags" style="margin-top:5px">${x.tags.map(g => `<span class="tag">${esc(g)}</span>`).join('')}</div>` : ''}</td>
       <td class="muted only-d">${esc(x.domain || '')}</td><td class="muted">${esc(x.location || '')}</td>
-      <td data-l="People">${ppl[x.id] || 0}</td><td>${dl[x.id] ? stagePill(dl[x.id].stage) : inSeq.has(x.id) ? stagePill('Outreach') : ''}</td></tr>`).join('');
+      <td data-l="People">${ppl[x.id] || 0}</td><td>${dl[x.id] ? stagePill(dl[x.id].stage) : inSeq.has(x.id) ? stagePill('Outreach') : outOf[x.id] ? `<span class="pill">${esc(OUT_LABEL[outOf[x.id]])}</span>` : ''}</td></tr>`).join('') || '<tr><td class="empty" colspan="5">No companies match.</td></tr>';
     $('#cnt', v).textContent = rows.length + ' companies';
     bindGo(v);
   };
   v.innerHTML = `<div class="toolbar"><input id="f" placeholder="Filter companies" style="width:280px">
-    <select id="tg"><option value="">All tags</option>${allTags.map(g => `<option>${esc(g)}</option>`).join('')}</select><span class="mono muted only-d" id="cnt"></span></div>
+    <select id="st" aria-label="Status"><option value="">Every status</option>${present.map(x => `<option ${x === ss('coStatus', '') ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>
+    <select id="tg"><option value="">All tags</option>${allTags.map(g => `<option>${esc(g)}</option>`).join('')}</select>
+    <select id="so" aria-label="Sort">${SORTS.map(([k, l]) => `<option value="${k}" ${k === ss('coSort', 'name') ? 'selected' : ''}>Sort: ${l}</option>`).join('')}</select>
+    <button class="link" id="clr" style="font-size:13px" hidden>Clear filters</button><span class="mono muted only-d" id="cnt"></span></div>
     <table class="resp"><thead><tr><th>Name</th><th class="only-d">Domain</th><th>Location</th><th>People</th><th>Deal</th></tr></thead><tbody id="tb"></tbody></table>`;
-  $('#f', v).oninput = draw; $('#tg', v).onchange = draw; draw();
+  $('#f', v).oninput = draw; $('#tg', v).onchange = draw; $('#st', v).onchange = draw; $('#so', v).onchange = draw;
+  $('#clr', v).onclick = () => { $('#f', v).value = ''; $('#tg', v).value = ''; $('#st', v).value = ''; draw(); };
+  draw();
 }
 
 async function companyPage(id) {
