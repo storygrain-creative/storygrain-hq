@@ -1126,6 +1126,11 @@ async function sequencePage(id) {
 }
 
 /* ---------- meetings: edit, cancel, delete ---------- */
+// Keep the client's Google content calendar in step with post dates (fire and forget; a 15-minute cron also catches up).
+function calSync(companyId) {
+  if (!companyId) return;
+  fetch(SUPABASE_URL + '/functions/v1/content-calendar', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ company_id: companyId }) }).catch(() => {});
+}
 async function meetingApi(body) {
   const r = await fetch(SUPABASE_URL + '/functions/v1/booking', { method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + session.access_token }, body: JSON.stringify({ staff: true, ...body }) });
   const j = await r.json().catch(() => ({}));
@@ -1694,15 +1699,16 @@ async function mileage() {
 const PORTAL_URL = location.hostname.endsWith('github.io') ? location.origin + '/storygrain-hq/' : 'https://client.storygrain.co/';
 const PLAN_DEFAULTS = { Starter: { monthly_price: 2000, shoot_hours: 2, videos_included: 6, photos_included: 15 }, Standard: { monthly_price: 3500, shoot_hours: 4, videos_included: 10, photos_included: 30 }, Full: { monthly_price: 6000, shoot_hours: 8, videos_included: null, photos_included: null }, Custom: {} };
 async function portalData(id) {
-  const [[plan], users, shoots, reqs, files, reports] = await Promise.all([
+  const [[plan], users, shoots, reqs, files, reports, [co]] = await Promise.all([
     q(sb.from('client_plans').select('*').eq('company_id', id)),
     q(sb.from('client_users').select('*').eq('company_id', id).order('created_at')),
     q(sb.from('shoots').select('*').eq('company_id', id).order('starts_at', { ascending: false }).limit(20)),
     q(sb.from('client_requests').select('*').eq('company_id', id).order('created_at', { ascending: false }).limit(30)),
     q(sb.from('client_files').select('*').eq('company_id', id).order('created_at', { ascending: false }).limit(30)),
     q(sb.from('client_reports').select('*').eq('company_id', id).order('month', { ascending: false }).limit(12)),
+    q(sb.from('companies').select('content_calendar_id').eq('id', id)),
   ]);
-  return { plan: plan || null, users, shoots, reqs, files, reports };
+  return { plan: plan || null, users, shoots, reqs, files, reports, calId: co?.content_calendar_id || null };
 }
 const addMonthsYmd = (s, n) => { const [y, m, d] = s.split('-').map(Number); const t = new Date(Date.UTC(y, m - 1 + n, 1)); const last = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth() + 1, 0)).getUTCDate(); t.setUTCDate(Math.min(d, last)); return t.toISOString().slice(0, 10); };
 function portalCard(pt, isClient) {
@@ -1724,7 +1730,7 @@ function portalCard(pt, isClient) {
       <div class="pc-t"><span class="mono">Portal</span><b>${pt.users.filter(u => u.active).length} login${pt.users.filter(u => u.active).length === 1 ? '' : 's'}</b><span>${seen ? 'Seen ' + fmtDate(seen.slice(0, 10)) : 'Not signed in yet'}</span></div>
     </div>
     <p class="muted" style="font-size:12.5px;margin:10px 0 0">Each month: ${esc(each)}</p>
-    <div class="pc-links"><button class="link" id="pt-plan">Edit plan</button><button class="link" id="pt-logins">Logins</button><button class="link" id="pt-shoot">+ Shoot</button><button class="link" id="pt-report">+ Report</button></div>
+    <div class="pc-links"><button class="link" id="pt-plan">Edit plan</button><button class="link" id="pt-logins">Logins</button><button class="link" id="pt-shoot">+ Shoot</button><button class="link" id="pt-report">+ Report</button>${pt.calId ? `<a class="link" href="https://calendar.google.com/calendar/u/0/r?cid=${encodeURIComponent(pt.calId)}" target="_blank" rel="noopener">Content calendar</a>` : ''}</div>
     ${nextShoot ? `<div class="pc-sec"><span class="mono">Next shoot</span><div>${fmtDate(nextShoot.starts_at.slice(0, 10))}, ${new Date(nextShoot.starts_at).toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })} · ${nextShoot.hours} hr${nextShoot.location ? ' · ' + esc(nextShoot.location) : ''} <button class="link" data-pt-shoot="${nextShoot.id}" style="font-size:12px">edit</button></div></div>` : ''}
     ${files.length ? `<div class="pc-sec"><span class="mono">Files they sent</span>${files.map(f => `<div class="pc-f"><button class="link" data-pt-file="${f.id}">${esc(f.name)}</button><span class="muted">${f.folder ? esc(f.folder) + ' · ' : ''}${fmtDate(f.created_at.slice(0, 10))}</span></div>`).join('')}${pt.files.length > 3 ? `<span class="muted" style="font-size:12px">+ ${pt.files.length - 3} more in Drive: Clients / Uploads</span>` : ''}</div>` : ''}
     ${pt.reports.length ? `<div class="pc-sec"><span class="mono">Reports</span><div>${pt.reports.slice(0, 3).map(r => `<button class="link" data-pt-rep="${r.id}" style="margin-right:10px">${new Date(r.month + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}</button>`).join('')}</div></div>` : ''}
@@ -1995,7 +2001,7 @@ async function delivery(clientId, openId) {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };
     col.ondragleave = () => col.classList.remove('over');
     col.ondrop = async (e) => { e.preventDefault(); col.classList.remove('over'); if (!dragId) return;
-      await q(sb.from('deliverables').update({ stage: col.dataset.stage }).eq('id', dragId)); toast('Moved to ' + col.dataset.stage); dragId = null; delivery(clientId); };
+      await q(sb.from('deliverables').update({ stage: col.dataset.stage }).eq('id', dragId)); calSync(items.find(x => x.id === dragId)?.company_id); toast('Moved to ' + col.dataset.stage); dragId = null; delivery(clientId); };
   });
 }
 function deliveryArchive(v, clients, clientId, archived) {
@@ -2055,7 +2061,7 @@ async function deliverableForm(d = {}, clients, onDone) {
       $('#dv-rev-back', s).onclick = () => reply(true);
       $('#dv-rev-reply', s).onclick = () => reply(false);
     }
-    if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); s.remove(); onDone?.(); };
+    if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); calSync(d.company_id); s.remove(); onDone?.(); };
     $('#dvf', s).onsubmit = async (e) => {
       e.preventDefault();
       const row = { title: $('#dv-title', s).value.trim(), company_id: $('#dv-co', s).value, kind: $('#dv-kind', s).value, stage: $('#dv-stage', s).value, owner: $('#dv-owner', s).value || null,
@@ -2063,6 +2069,7 @@ async function deliverableForm(d = {}, clients, onDone) {
         notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked,
         qty: Math.max(1, Number($('#dv-qty', s).value) || 1), review_url: $('#dv-rev', s).value.trim() || null };
       if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row));
+      calSync(row.company_id); if (editing && d.company_id !== row.company_id) calSync(d.company_id);
       s.remove(); toast(editing ? 'Saved' : 'Added'); onDone?.();
     };
   });

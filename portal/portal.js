@@ -20,6 +20,7 @@ let session = null, data = null, tab = 'home', month = null;
 
 const LOGO = `<svg class="m" aria-hidden="true"><use href="#sg-mark"></use></svg><svg class="w" role="img" aria-label="StoryGrain"><use href="#sg-word"></use></svg>`;
 const ICON = {
+  calendar: '<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
   home: '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/>',
   content: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.5l5 2.5-5 2.5z"/>',
   requests: '<path d="M21 12a8 8 0 0 1-11.6 7.1L4 20.5l1.4-4.6A8 8 0 1 1 21 12z"/><path d="M9.5 10.5h7M9.5 13.5h4.5"/>',
@@ -73,7 +74,7 @@ function renderLogin(msg = '') {
 }
 
 /* ---------- shell ---------- */
-const TABS = [['home', 'Home'], ['content', 'Content'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
+const TABS = [['home', 'Home'], ['content', 'Content'], ['calendar', 'Calendar'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
 function shell() {
   const waiting = data.waiting.length + (data.shoot_links || []).length;
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
@@ -81,7 +82,7 @@ function shell() {
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
     <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k || (tab === 'media' && k === 'content') ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
-  ({ home, content, requests, files, account, media: mediaView })[tab]();
+  ({ home, content, calendar: calendarView, requests, files, account, media: mediaView })[tab]();
   window.scrollTo(0, 0);
   markSeen(tab);
 }
@@ -147,6 +148,55 @@ function home() {
   $$('[data-q]', v).forEach((b) => b.onclick = () => requestSheet(b.dataset.q));
   bindPay(v);
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
+}
+
+/* ---------- calendar ---------- */
+// Post dates, shoots and meetings by month. The month grid marks busy days; the list below has the details.
+let calMonth = null;
+const CAL_TYPE = { post: 'Goes live', shoot: 'Shoot', meeting: 'Meeting' };
+function calendarView() {
+  const v = $('#v'), all = data.calendar || [];
+  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+  if (!calMonth) calMonth = todayStr.slice(0, 7);
+  const [y, m] = calMonth.split('-').map(Number);
+  const first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = first.getUTCDay();
+  const label = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+  const inMonth = all.filter((e) => e.date.slice(0, 7) === calMonth);
+  const byDay = {}; inMonth.forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
+  const shift = (n) => { const d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); calendarView(); };
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push('<div class="cd empty" aria-hidden="true"></div>');
+  for (let d = 1; d <= days; d++) {
+    const ds = `${calMonth}-${String(d).padStart(2, '0')}`, ev = byDay[ds] || [];
+    cells.push(`<button class="cd${ds === todayStr ? ' today' : ''}${ev.length ? ' has' : ''}" ${ev.length ? `data-day="${ds}"` : 'disabled'} aria-label="${esc(new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }))}${ev.length ? `, ${ev.length} ${ev.length === 1 ? 'item' : 'items'}` : ''}">
+      <span class="dn">${d}</span>
+      <span class="chips">${ev.slice(0, 2).map((e) => `<i class="chip ${e.type}${e.posted ? ' done' : ''}">${esc(e.type === 'post' ? e.title : CAL_TYPE[e.type])}</i>`).join('')}${ev.length > 2 ? `<i class="more">+${ev.length - 2}</i>` : ''}</span>
+      <span class="dots">${ev.slice(0, 3).map((e) => `<i class="dot ${e.type}"></i>`).join('')}</span></button>`);
+  }
+  const fmtDay = (ds) => new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
+  const daysWith = Object.keys(byDay).sort();
+  v.innerHTML = `<div class="hello"><h1>Calendar</h1><p>When your content goes live, plus shoots and meetings with us.</p></div>
+  <div class="card cal">
+    <div class="calhead"><button class="btn ghost sm" id="cprev" aria-label="Previous month">‹</button><h2>${label}</h2><button class="btn ghost sm" id="cnext" aria-label="Next month">›</button>
+      ${calMonth !== todayStr.slice(0, 7) ? '<button class="linkbtn" id="ctoday">Today</button>' : ''}</div>
+    <div class="legend mono"><span><i class="dot post"></i>Goes live</span><span><i class="dot shoot"></i>Shoot</span><span><i class="dot meeting"></i>Meeting</span></div>
+    <div class="grid7 wk mono">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span>${d}</span>`).join('')}</div>
+    <div class="grid7">${cells.join('')}</div>
+  </div>
+  <div class="card">
+    <h2>${daysWith.length ? `This month` : 'Nothing scheduled this month'}</h2>
+    ${daysWith.length ? daysWith.map((ds) => `<div class="agday" id="d-${ds}"><div class="agdate mono">${fmtDay(ds)}</div>
+      ${byDay[ds].map((e) => `<div class="item"><span class="dot ${e.type}"></span><div class="t"><b>${esc(e.title)}</b><span>${esc([CAL_TYPE[e.type], e.time, e.detail, e.type === 'post' ? e.stage : ''].filter(Boolean).join(' · '))}</span></div>
+        ${e.type === 'post' ? `<a class="btn ghost sm" href="#content">View</a>` : ''}</div>`).join('')}</div>`).join('')
+      : `<p class="muted">Post dates show up here as we plan your month.</p>`}
+  </div>`;
+  $('#cprev', v).onclick = () => shift(-1);
+  $('#cnext', v).onclick = () => shift(1);
+  if ($('#ctoday', v)) $('#ctoday', v).onclick = () => { calMonth = todayStr.slice(0, 7); calendarView(); };
+  $$('[data-day]', v).forEach((b) => b.onclick = () => {
+    const el = document.getElementById('d-' + b.dataset.day); if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200);
+  });
 }
 
 /* ---------- media library ---------- */

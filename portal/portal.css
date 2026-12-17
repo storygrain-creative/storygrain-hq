@@ -245,3 +245,39 @@ textarea{min-height:110px;resize:vertical}
 .vnav:hover{background:rgba(241,237,230,.26)}
 .vnav.prev{left:6px}.vnav.next{right:6px}
 #v:not(.picking) .album .selall{display:none}
+
+/* calendar */
+.cal .calhead{display:flex;align-items:center;gap:10px;margin-bottom:10px}
+.cal .calhead h2{margin:0;flex:1;text-align:center}
+.cal .calhead .btn{font-size:20px;line-height:1;padding:6px 14px}
+.cal .calhead .linkbtn{margin:0;font-size:13px}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:11.5px;color:var(--muted);margin:0 0 12px}
+.legend span{display:flex;align-items:center;gap:6px}
+.grid7{display:grid;grid-template-columns:repeat(7,1fr);gap:4px}
+.grid7.wk span{font-size:11px;color:var(--muted);text-align:center;padding-bottom:4px;text-transform:uppercase;letter-spacing:.04em}
+.cd{all:unset;box-sizing:border-box;min-height:88px;border-radius:8px;background:var(--tint);padding:6px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.cd.empty{background:transparent}
+.cd.has{cursor:pointer}
+.cd.has:hover{outline:1px solid var(--sage)}
+.cd:focus-visible{outline:2px solid var(--forest);outline-offset:1px}
+.cd .dn{font-size:12.5px;font-weight:600;color:var(--muted)}
+.cd.today .dn{background:var(--forest);color:var(--cream);border-radius:999px;width:22px;height:22px;display:grid;place-items:center}
+.chips{display:flex;flex-direction:column;gap:3px;min-width:0}
+.chip{font-style:normal;font-size:11.5px;line-height:1.25;padding:3px 6px;border-radius:5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:var(--sage);color:var(--forest);font-weight:600}
+.chip.shoot{background:var(--forest);color:var(--cream)}
+.chip.meeting{background:transparent;border:1px solid var(--forest);color:var(--forest)}
+.chip.done{opacity:.6}
+.more{font-style:normal;font-size:11px;color:var(--muted);padding-left:2px}
+.dots{display:none;gap:3px}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--sage);flex:none}
+.dot.shoot{background:var(--forest)}
+.dot.meeting{background:transparent;border:1.5px solid var(--forest)}
+.agday{padding:6px 0 4px;border-radius:8px;transition:background .3s}
+.agday.flash{background:var(--tint)}
+.agdate{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:10px 0 2px}
+.agday .item{align-items:center;gap:12px}
+@media(max-width:640px){
+  .cd{min-height:48px;padding:5px 4px;align-items:center}
+  .chips{display:none}
+  .dots{display:flex}
+}

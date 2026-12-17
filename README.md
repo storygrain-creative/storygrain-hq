@@ -14,6 +14,8 @@ Internal CRM, outreach and delivery app for Storygrain Creative. Live at https:/
   - `booking`: public booking API
   - `digest`: weekday 7am email to hello@
   - `intake`: storygrain.co form submissions into HQ
+  - `portal`: client portal API (client.storygrain.co); `drive`: client Drive folders; `stripe-webhook`: billing events
+  - `content-calendar`: each client's Google Calendar of post dates (pg_cron, every 15 min, plus right after HQ edits)
   - `enrich`, `miles`, `calendar-feed`, `gmail-connect`, `backup`
 
 ## Secrets

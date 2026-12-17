@@ -494,6 +494,21 @@ async function purge(who: any) {
   return { ok: true, done };
 }
 
+// Everything dated for the Calendar tab: post dates, shoots and meetings, from 3 months back to 6 ahead.
+async function calendarFor(companyId: string, work: any[], shoots: any[]) {
+  const from = addMonths(ymd(new Date()), -3), to = addMonths(ymd(new Date()), 6);
+  const time = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
+  const out: any[] = [];
+  for (const d of work) if (d.post_date && d.post_date >= from && d.post_date <= to)
+    out.push({ date: d.post_date, type: "post", title: d.title, detail: `${d.kind}${Number(d.qty) > 1 ? ` (${d.qty})` : ""}`, stage: d.stage_label, posted: d.stage === "Posted", id: d.id });
+  for (const s of shoots) { const day = ymd(new Date(s.starts_at)); if (day >= from && day <= to)
+    out.push({ date: day, time: time(s.starts_at), type: "shoot", title: "Shoot", detail: `${Number(s.hours)} hours${s.location ? " · " + s.location : ""}` }); }
+  const { data: meets } = await admin.from("bookings").select("starts_at,title,kind").eq("company_id", companyId).eq("status", "booked").neq("kind", "shoot")
+    .gte("starts_at", from + "T00:00:00Z").lte("starts_at", to + "T23:59:59Z");
+  for (const m of meets || []) out.push({ date: ymd(new Date(m.starts_at)), time: time(m.starts_at), type: "meeting", title: "Meeting with Storygrain", detail: "" });
+  return out.sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
+}
+
 // Shoot booking links we've shared to their portal that haven't been used yet.
 async function shootLinks(companyId: string) {
   const { data: links } = await admin.from("booking_links").select("id,token,duration_min,expires_at").eq("company_id", companyId).eq("kind", "shoot").eq("show_in_portal", true).gt("expires_at", new Date().toISOString());
@@ -609,6 +624,7 @@ async function dashboard(who: any) {
     reports: reports || [],
     addons: ADDONS,
     shoot_links: await shootLinks(id),
+    calendar: await calendarFor(id, work, shoots || []),
     contact: { email: TEAM },
     media_url: await mediaUrl(id),
   };
