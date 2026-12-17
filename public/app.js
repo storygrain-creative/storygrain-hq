@@ -1298,8 +1298,10 @@ async function tasks() {
 function modal(html, onMount) {
   const s = document.createElement('div'); s.className = 'scrim';
   s.innerHTML = `<div class="modal" role="dialog" aria-modal="true">${html}</div>`;
-  s.onclick = (e) => { if (e.target === s) s.remove(); };
-  document.addEventListener('keydown', function k(e) { if (e.key === 'Escape') { s.remove(); document.removeEventListener('keydown', k); } });
+  // A window can set s.canClose to stop a click outside or Escape from losing unsaved work.
+  const shut = () => { if (s.canClose && !s.canClose()) return false; s.remove(); return true; };
+  s.onclick = (e) => { if (e.target === s) shut(); };
+  document.addEventListener('keydown', function k(e) { if (!s.isConnected) return document.removeEventListener('keydown', k); if (e.key === 'Escape' && s === [...document.querySelectorAll('.scrim')].pop() && shut()) document.removeEventListener('keydown', k); });
   document.body.appendChild(s); onMount?.(s); $('input,select,textarea', s)?.focus();
   return s;
 }
@@ -2021,6 +2023,7 @@ async function deliverableForm(d = {}, clients, onDone) {
   const editing = !!d.id;
   const comps = await db.companies();
   const [rev] = editing ? await q(sb.from('client_requests').select('*').eq('deliverable_id', d.id).eq('status', 'Open').order('created_at', { ascending: false }).limit(1)) : [];
+  $$('.scrim').forEach(x => { if (x.querySelector('#dvf')) x.remove(); }); // only ever one deliverable window (a double tap used to stack two)
   modal(`<h2>${editing ? 'Edit deliverable' : 'New deliverable'}</h2>${editing && d.company_id ? `<p style="margin:-4px 0 8px;font-size:13px"><a class="link" href="#/companies/${d.company_id}">${esc(comps.find(c => c.id === d.company_id)?.name || 'Company page')}</a></p>` : ''}
     ${editing && (d.client_feedback || rev) ? `<div class="fbbox ${rev ? 'open' : ''}"><div style="display:flex;align-items:baseline;gap:8px"><b>${rev ? 'The client asked for changes' : 'Client feedback'}</b>${d.client_decision === 'Approved' ? '<span class="pill">Approved</span>' : ''}</div>
       ${(d.client_feedback || '').split('\n---\n').filter(Boolean).map(x => { const m = x.match(/^(\d{4}-\d{2}-\d{2}) \(([^)]*)\): ([\s\S]*)$/); return `<div class="fbr"><span class="muted" style="font-size:12px">${m ? fmtDate(m[1]) + ' · ' + esc(m[2]) : ''}</span><div style="white-space:pre-wrap">${esc(m ? m[3] : x)}</div></div>`; }).join('')}
@@ -2054,7 +2057,10 @@ async function deliverableForm(d = {}, clients, onDone) {
     <div id="dv-paidbox" class="hide"><div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><input class="input" id="dv-amt" type="number" step="0.01" min="1" placeholder="Amount ($)">${selectHtml('dv-when', ['Send an invoice now', 'On their next monthly invoice'], 'Send an invoice now', false)}</div>
       <p class="muted" style="font-size:12.5px;margin:6px 0 0">Bills through Stripe. They see it on this piece in their portal with a Pay button (or on next month's invoice). Needs billing set up for this client.</p></div>`}
     <div class="act">${editing ? '<button type="button" class="btn danger sm" id="dv-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">${editing ? 'Save' : 'Add'}</button></div></form>`, (s) => {
-    $('#cx', s).onclick = () => s.remove();
+    let dirty = false;
+    $('#dvf', s).addEventListener('input', () => { dirty = true; });
+    s.canClose = () => !dirty || confirmBox('Close without saving your changes?');
+    $('#cx', s).onclick = () => { if (s.canClose()) s.remove(); };
     if (editing) deliverableFiles(s, d);
     if (rev) {
       const reply = async (back) => {
@@ -2082,17 +2088,21 @@ async function deliverableForm(d = {}, clients, onDone) {
         notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked,
         qty: Math.max(1, Number($('#dv-qty', s).value) || 1), review_url: $('#dv-rev', s).value.trim() || null };
       let billed = '';
+      const saveBtn = $('#dvf button:not([type])', s);
+      if (saveBtn.disabled) return;
+      saveBtn.disabled = true; saveBtn.textContent = 'Saving…';
+      const fail = (msg) => { saveBtn.disabled = false; saveBtn.textContent = editing ? 'Save' : 'Add'; toast(msg); };
       if ($('#dv-paid', s)?.checked) {
         const amount = Number($('#dv-amt', s).value);
-        if (!(amount > 0)) return toast('Add the add-on amount');
-        if (!row.client_visible) return toast('A paid add-on has to be visible to the client');
-        const btn = $('#dvf button:not([type])', s); btn.disabled = true;
+        if (!(amount > 0)) return fail('Add the add-on amount');
+        if (!row.client_visible) return fail('A paid add-on has to be visible to the client');
         try {
           const j = await portalApi({ action: 'billing_manage', as: row.company_id, op: 'addon', description: `Add-on: ${row.title}`, amount, when: $('#dv-when', s).value.startsWith('Send') ? 'now' : 'next' });
           Object.assign(row, { addon_amount: amount, addon_invoice_id: j.invoice_id || null, addon_item_id: j.item_id || null }); billed = j.invoice_id ? ', invoice sent' : ', on next invoice';
-        } catch (err) { btn.disabled = false; return toast(err.message); }
+        } catch (err) { return fail(err.message); }
       }
-      if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row));
+      try { if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row)); }
+      catch (err) { return fail(err.message || "Couldn't save. Try again."); }
       calSync(row.company_id); if (editing && d.company_id !== row.company_id) calSync(d.company_id);
       s.remove(); toast((editing ? 'Saved' : 'Added') + billed); onDone?.();
     };

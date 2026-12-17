@@ -74,7 +74,7 @@ function renderLogin(msg = '') {
 }
 
 /* ---------- shell ---------- */
-const TABS = [['home', 'Home'], ['content', 'Content'], ['calendar', 'Calendar'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
+const TABS = [['home', 'Home'], ['content', 'Content'], ['requests', 'Requests'], ['files', 'Files'], ['account', 'Account']];
 function shell() {
   const waiting = data.waiting.length + (data.shoot_links || []).length;
   app.innerHTML = `${data.viewer.team ? `<div class="viewing">You're viewing <b>${esc(data.company.name)}</b>'s portal as the Storygrain team. View only.</div>` : ''}
@@ -82,11 +82,17 @@ function shell() {
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
     <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k || (tab === 'media' && k === 'content') ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
-  if (tab === 'calendar') { const ok = /^\d{4}-\d{2}-\d{2}$/.test(routeArg); calDay = ok ? routeArg : null; if (ok) calMonth = routeArg.slice(0, 7); }
+  if (tab === 'content') {
+    // #content/calendar/2027-01-14 opens the calendar view on that day; plain #content keeps whichever view they used last.
+    const [mode, day] = routeArg.split('/');
+    if (mode === 'calendar' || mode === 'list') contentMode = mode;
+    calDay = /^\d{4}-\d{2}-\d{2}$/.test(day || '') ? day : null;
+    if (calDay) calMonth = calDay.slice(0, 7);
+  }
   if (tab === 'media') mediaFocus = routeArg || null;
   routeArg = '';
   window.scrollTo(0, 0);
-  ({ home, content, calendar: calendarView, requests, files, account, media: mediaView })[tab]();
+  ({ home, content, requests, files, account, media: mediaView })[tab]();
   markSeen(tab);
 }
 // Opening Content or Requests clears that badge. "New" labels stay until the next visit.
@@ -98,9 +104,14 @@ function markSeen(t) {
 }
 function bindPay(el) { $$('[data-pay]', el).forEach((b) => b.onclick = () => paySheet((data.billing?.invoices || []).find((i) => i.id === b.dataset.pay))); }
 function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
-// Links can point inside a page: #calendar/2027-01-14 opens that day, #media/<folder> opens that piece's album.
+// Links can point inside a page: #content/calendar/2027-01-14 opens that day, #media/<folder> opens that piece's album.
+// Old #calendar links still work: the calendar is now a view of Content.
 let routeArg = '', backHash = 'content';
-const parseHash = (h) => { const [t, ...rest] = h.replace(/^#/, '').split('/'); return [t, decodeURIComponent(rest.join('/'))]; };
+const parseHash = (h) => {
+  const [t, ...rest] = h.replace(/^#/, '').split('/');
+  const arg = decodeURIComponent(rest.join('/'));
+  return t === 'calendar' ? ['content', 'calendar' + (arg ? '/' + arg : '')] : [t, arg];
+};
 const okTab = (t) => TABS.some(([k]) => k === t) || t === 'media';
 window.addEventListener('hashchange', (e) => {
   const [t, arg] = parseHash(location.hash);
@@ -159,7 +170,7 @@ function home() {
   ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><button class="btn sm" data-pay="${i.id}">Pay</button></div>`).join('')}</div>` : ''}
   <div class="grid g2">
     <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>
-      ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><a class="date" href="#calendar/${day}" aria-label="Open ${fmtDate(day, { month: 'long', day: 'numeric' })} on the calendar"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></a>
+      ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><a class="date" href="#content/calendar/${day}" aria-label="Open ${fmtDate(day, { month: 'long', day: 'numeric' })} on the calendar"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></a>
         <div class="evs">${evs.map((e) => `<div class="ev"><span class="k ${e.type.split(' ')[0]}">${esc(e.type)}</span><div><b>${esc(e.title)}</b><span>${e.at ? fmtTime(e.at) + (e.detail ? ' · ' : '') : ''}${esc(e.detail || '')}</span></div></div>`).join('')}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing scheduled in the next two weeks yet. We'll add shoots and post dates here as we plan them.</p>`}</div>
     <div class="grid" style="align-content:start">
@@ -175,7 +186,24 @@ function home() {
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
 }
 
-/* ---------- calendar ---------- */
+/* ---------- content: list or calendar ---------- */
+// One Content page, two views of the same pieces: a month-by-month list, or a calendar of when things go live.
+let contentMode = (() => { try { return localStorage.getItem('sg-cview') || 'list'; } catch { return 'list'; } })();
+const contentHead = () => `<div class="hello chead"><div class="ct"><h1>Your content</h1><p>Everything we're making for you, and when it goes live.</p></div>
+  <div class="cact"><div class="vsw" role="tablist" aria-label="View">${[['list', 'List', '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>'], ['calendar', 'Calendar', ICON.calendar]].map(([k, l, ic]) => `<button role="tab" data-view="${k}" aria-selected="${contentMode === k}" class="${contentMode === k ? 'on' : ''}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${ic}</svg>${l}</button>`).join('')}</div>
+  ${data.media_url ? `<a class="btn ghost sm" href="#media">All media</a>` : ''}</div></div>`;
+function bindHead(v) {
+  $$('[data-view]', v).forEach((b) => b.onclick = () => {
+    const m = b.dataset.view; if (m === contentMode) return;
+    contentMode = m; try { localStorage.setItem('sg-cview', m); } catch {}
+    if (m === 'calendar' && month) { calMonth = month.slice(0, 7); calDay = null; }
+    if (m === 'list' && calMonth) { const hit = (data.months || []).find((x) => x.start.slice(0, 7) === calMonth); if (hit) month = hit.start; }
+    history.replaceState(null, '', location.pathname + location.search + '#content' + (m === 'calendar' ? '/calendar' : ''));
+    content();
+  });
+}
+
+/* ---------- calendar view ---------- */
 // Post dates, shoots and meetings by month. Pick a day to see just that day below the grid, with a preview of
 // anything already uploaded. Previews open right here; "Open in Your media" jumps to that piece's album.
 let calMonth = null, calDay = null;
@@ -207,7 +235,7 @@ function calendarView() {
       <span class="chips">${ev.slice(0, 2).map((e) => `<i class="chip ${e.type}${e.posted ? ' done' : ''}">${esc(e.type === 'post' ? e.title : CAL_TYPE[e.type])}</i>`).join('')}${ev.length > 2 ? `<i class="more">+${ev.length - 2}</i>` : ''}</span>
       <span class="dots">${ev.slice(0, 3).map((e) => `<i class="dot ${e.type}"></i>`).join('')}</span></button>`);
   }
-  v.innerHTML = `<div class="hello"><h1>Calendar</h1><p>When your content goes live, plus shoots and meetings with us. Pick a day to see what's on it.</p></div>
+  v.innerHTML = `${contentHead()}
   <div class="card cal">
     <div class="calhead"><button class="btn ghost sm" id="cprev" aria-label="Previous month">‹</button><h2>${label}</h2><button class="btn ghost sm" id="cnext" aria-label="Next month">›</button>
       ${calMonth !== todayStr.slice(0, 7) ? '<button class="linkbtn" id="ctoday">Today</button>' : ''}</div>
@@ -216,6 +244,7 @@ function calendarView() {
     <div class="grid7">${cells.join('')}</div>
   </div>
   <div class="card" id="agenda"></div>`;
+  bindHead(v);
   $('#cprev', v).onclick = () => shift(-1);
   $('#cnext', v).onclick = () => shift(1);
   if ($('#ctoday', v)) $('#ctoday', v).onclick = () => { calMonth = todayStr.slice(0, 7); pickDay(null, false); };
@@ -225,12 +254,12 @@ function calendarView() {
   });
   drawAgenda();
   if (calDay) requestAnimationFrame(() => scrollToAgenda());
-  if (!mediaData && data.media_url) ensureMedia().then(() => { if (tab === 'calendar') drawAgenda(); });
+  if (!mediaData && data.media_url) ensureMedia().then(() => { if (tab === 'content' && contentMode === 'calendar') drawAgenda(); });
 }
 // Selecting a day (or clearing it) redraws the calendar in place and keeps the address shareable.
 function pickDay(ds, scroll) {
   calDay = ds;
-  history.replaceState(null, '', location.pathname + location.search + '#calendar' + (ds ? '/' + ds : ''));
+  history.replaceState(null, '', location.pathname + location.search + '#content/calendar' + (ds ? '/' + ds : ''));
   const y = window.scrollY; calendarView(); window.scrollTo(0, y);
   if (ds && scroll) scrollToAgenda();
 }
@@ -310,7 +339,7 @@ function ensureMedia() {
   return mediaLoading ||= api('media').then((r) => (mediaData = r)).finally(() => { mediaLoading = null; });
 }
 const albumFor = (folder) => mediaData?.sections.flatMap((x) => x.albums).find((a) => a.id === folder) || null;
-const backLink = () => { const [t] = parseHash(backHash); return `<a class="back" href="#${esc(backHash)}">← ${t === 'calendar' ? 'Calendar' : t === 'home' ? 'Home' : 'Your content'}</a>`; };
+const backLink = () => { const [t] = parseHash(backHash); return `<a class="back" href="#${esc(backHash)}">← ${t === 'home' ? 'Home' : 'Your content'}</a>`; };
 const thumb = (id, w = 480) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
 const kindOf = (f) => f.mime.startsWith('image/') ? 'image' : f.mime.startsWith('video/') ? 'video' : f.mime === 'application/pdf' ? 'pdf' : f.mime.startsWith('audio/') ? 'audio' : 'file';
 const fmtSize = (n) => !n ? '' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
@@ -533,6 +562,8 @@ function reviewSheet(w) {
 
 /* ---------- content ---------- */
 function content() {
+  hideTip();
+  if (contentMode === 'calendar') return calendarView();
   const v = $('#v');
   const months = data.months.length ? data.months : [data.month];
   if (!month || !months.some((m) => m.start === month)) month = months[0].start;
@@ -540,13 +571,12 @@ function content() {
   const upcomingMonth = data.work.filter((d) => d.date && d.date > m.end).length;
   const pieces = data.work.filter((d) => d.date && d.date >= m.start && d.date <= m.end).sort((a, b) => a.date.localeCompare(b.date));
   const report = data.reports.find((r) => r.month.slice(0, 7) === m.start.slice(0, 7));
-  v.innerHTML = `<div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your content</h1><p>Everything we're making for you, month by month.</p></div>
-    ${data.media_url ? `<a class="btn ghost" href="#media">View all my media</a>` : ''}</div>
+  v.innerHTML = `${contentHead()}
   <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
       ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''} ${addonTag(d)}</b>
-        <span>${esc(d.kind)} · ${d.post_date ? `<a class="lk" href="#calendar/${d.post_date}">${d.stage === 'Posted' ? 'Posted ' : 'Goes live '}${fmtDate(d.post_date)}</a>` : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
+        <span>${esc(d.kind)} · ${d.post_date ? `<a class="lk" href="#content/calendar/${d.post_date}">${d.stage === 'Posted' ? 'Posted ' : 'Goes live '}${fmtDate(d.post_date)}</a>` : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
         <div class="row" style="gap:8px;justify-content:flex-end">${addonAct(d)}${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${(d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? mediaLink(d, 'btn ghost sm') : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : (d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
       ${month === months[0].start && upcomingMonth ? `<p class="hint" style="margin-top:12px">${upcomingMonth} more piece${upcomingMonth > 1 ? 's are' : ' is'} already planned for next month.</p>` : ''}</div>
@@ -554,6 +584,7 @@ function content() {
       <div class="card"><h2>Package use</h2>${meters(m, data.plan)}</div>
       ${report ? `<div class="card"><h2>Monthly report</h2><div style="white-space:pre-wrap">${esc(report.summary || '')}</div>${report.link ? `<a class="btn ghost sm" style="margin-top:12px" href="${esc(report.link)}" target="_blank" rel="noopener">Open the full report</a>` : ''}</div>` : ''}
     </div></div>`;
+  bindHead(v);
   $$('[data-m]', v).forEach((b) => b.onclick = () => { month = b.dataset.m; content(); });
   bindPay(v);
   $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
