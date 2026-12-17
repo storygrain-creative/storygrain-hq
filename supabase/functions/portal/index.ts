@@ -511,6 +511,11 @@ async function caller(req: Request, as?: string) {
   const email = (data?.user?.email || "").toLowerCase();
   if (!email) throw new Oops("Please sign in again.", 401);
   const { data: team } = await admin.from("team_members").select("name").eq("email", email).maybeSingle();
+  if (team && !as) {
+    // A team email that also has its own client login (the demo client) signs in as that client.
+    const { data: own } = await admin.from("client_users").select("id,company_id,name,active").eq("email", email).eq("active", true).maybeSingle();
+    if (own) return { email, name: (own.name as string) || team.name, companyId: own.company_id as string, team: false, userId: own.id as string };
+  }
   if (team) {
     if (!as) throw new Oops("Pick a client in HQ and use View as client.", 403);
     const { data: co } = await admin.from("companies").select("id").eq("id", as).maybeSingle();
