@@ -1,11 +1,13 @@
-# Preview of the client portal on GitHub Pages (no Netlify deploy needed).
+# Staging site on GitHub Pages, built from develop. It talks to the storygrain-hq-staging Supabase project
+# (env.js picks staging for any address that isn't production). No Netlify deploy needed.
 # Portal: https://storygrain-creative.github.io/storygrain-hq/
 # HQ:     https://storygrain-creative.github.io/storygrain-hq/hq/
-# Turned on Dec 11, 2026 (Settings > Pages > Source: GitHub Actions).
-name: Portal preview
+# Turned on Dec 11, 2026 (Settings > Pages > Source: GitHub Actions). Needs Settings > Environments >
+# github-pages > Deployment branches to allow develop.
+name: Staging site
 on:
   push:
-    branches: [main]
+    branches: [develop]
     paths: ['portal/**', 'public/**', '.github/workflows/portal-preview.yml']
   workflow_dispatch:
 permissions:
@@ -22,12 +24,12 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: actions/configure-pages@v5
       - run: |
           mkdir -p _site && cp -r portal/. _site/ && cp -r public _site/hq
           for d in _site _site/hq; do sed -i "s/__BUILD__/${GITHUB_SHA::7}/" $d/index.html; echo ${GITHUB_SHA::7} > $d/version.txt; done
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v4
         with:
           path: _site
       - id: deployment

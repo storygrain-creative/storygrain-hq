@@ -1,7 +1,9 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { ENV } from './env.js';
 
-const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser, data is locked by row level security
+// Production or staging is picked by the address HQ is served from (see env.js).
+const SUPABASE_URL = ENV.supabaseUrl;
+const SUPABASE_KEY = ENV.supabaseKey; // publishable: safe in the browser, data is locked by row level security
 const TEAM_EMAIL = 'hello@storygrain.co';
 // Read before Supabase clears it from the address bar.
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type');
@@ -248,7 +250,7 @@ async function sysCheck() {
   const google = bad.some(r => r.key !== 'backup');
   el.innerHTML = `<div class="sysbar"><b>${bad.map(r => NAME[r.key]).join(' and ')} ${bad.length > 1 ? 'aren\'t' : 'isn\'t'} working.</b>
     <span>${google ? 'Outreach, inbox sync, meeting reminders and calendar logging are paused until it\'s reconnected.' : 'Last good backup: ' + fmtDateLong(bad[0].updated_at) + '.'}${bad[0].detail ? ' <span class="mono">(' + esc(String(bad[0].detail).slice(0, 120)) + ')</span>' : ''}</span>
-    ${google ? `<a class="btn sm" href="https://trbophwlffilglnqtgua.supabase.co/functions/v1/gmail-connect">Reconnect Google</a>` : ''}</div>`;
+    ${google ? `<a class="btn sm" href="${SUPABASE_URL}/functions/v1/gmail-connect">Reconnect Google</a>` : ''}</div>`;
 }
 
 let teamOk = null;
@@ -1691,7 +1693,7 @@ async function mileage() {
 }
 
 /* ---------- client portal (HQ side) ---------- */
-const PORTAL_URL = location.hostname.endsWith('github.io') ? location.origin + '/storygrain-hq/' : 'https://client.storygrain.co/';
+const PORTAL_URL = ENV.portalUrl;
 const PLAN_DEFAULTS = { Starter: { monthly_price: 2000, shoot_hours: 2, videos_included: 6, photos_included: 15 }, Standard: { monthly_price: 3500, shoot_hours: 4, videos_included: 10, photos_included: 30 }, Full: { monthly_price: 6000, shoot_hours: 8, videos_included: null, photos_included: null }, Custom: {} };
 async function portalData(id) {
   const [[plan], users, shoots, reqs, files, reports] = await Promise.all([

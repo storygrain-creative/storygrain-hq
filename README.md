@@ -22,10 +22,22 @@ None live in this repo. The app uses Supabase's publishable key, which is meant 
 Data is protected by row-level security: every table requires a signed-in user whose email is in `team_members`.
 Server keys (service role, Google client) are Supabase function settings. Tokens live in the `app_secrets` table, which has no public access.
 
+## Environments
+
+| | Production | Staging |
+|---|---|---|
+| Branch | `main` | `develop` |
+| HQ | https://hq.storygrain.co | https://storygrain-creative.github.io/storygrain-hq/hq/ |
+| Client portal | https://client.storygrain.co | https://storygrain-creative.github.io/storygrain-hq/ |
+| Supabase project | `storygrain-hq` (trbophwlffilglnqtgua) | `storygrain-hq-staging` (jpsnnqsplmpxdsltpnsd) |
+| Hosting | Netlify, only on commits with `[deploy]` | GitHub Pages (free), every push to `develop` |
+
+`env.js` (in `public/` and `portal/`, kept identical) picks the backend by the address the page is served from: the production domains get production, every other address (localhost, GitHub Pages, Netlify branch deploys) gets staging and shows a "Staging" ribbon.
+
 ## Deploying
 
-- App: Netlify deploys `public/` only when the latest commit message on `main` includes `[deploy]`. Other pushes skip the build, so small changes can wait for a bigger release.
-- Preview: every push to `main` that touches `portal/` or `public/` updates the GitHub Pages preview (portal at https://storygrain-creative.github.io/storygrain-hq/, HQ at /hq/). No Netlify deploy used.
+- App: Netlify builds `public/` only from `main`, and only when the latest commit message includes `[deploy]`. Other pushes and branches (including `develop` and PR previews) skip the build, so small changes can wait for a bigger release.
+- Staging: every push to `develop` that touches `portal/` or `public/` updates the GitHub Pages staging site (portal at https://storygrain-creative.github.io/storygrain-hq/, HQ at /hq/), backed by the `storygrain-hq-staging` Supabase project. No Netlify deploy used.
 - Client portal: `portal/` is the client.storygrain.co Netlify site (base directory `portal`).
 - Database and functions: push to `main`; the Supabase GitHub integration applies new files in `supabase/migrations/` and deploys the functions listed in `supabase/config.toml` (all with JWT verification off).
 - Never change the live database or functions by hand without putting the same change in this repo. `supabase/migrations/` mirrors the live migration history exactly (from Dec 9 on; the original tables predate it).

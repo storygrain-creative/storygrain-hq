@@ -61,8 +61,10 @@ textarea{min-height:80px;resize:vertical}
 </div></section>
 <main><div class="card" id="c"><div class="skel"></div></div>
 <p class="foot">Nothing fits? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a> and we'll find a time.</p></main>
-<script>
-const API = 'https://trbophwlffilglnqtgua.supabase.co/functions/v1/booking';
+<script type="module">
+// On hq.storygrain.co this page is served at /meet/<token>, elsewhere as .../book.html, so find env.js from either.
+const { ENV } = await import(location.pathname.endsWith('book.html') ? './env.js' : '/env.js');
+const API = ENV.supabaseUrl + '/functions/v1/booking';
 const parts = location.pathname.split('/').filter(Boolean);
 const mTok = parts[1] === 'm' ? parts[2] : new URLSearchParams(location.search).get('m');
 const t = mTok ? null : (parts.pop() !== 'book.html' ? location.pathname.split('/').filter(Boolean).pop() : new URLSearchParams(location.search).get('t'));

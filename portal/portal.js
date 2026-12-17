@@ -2,11 +2,13 @@
 // Clients never query the database directly: every read and write goes through the `portal` function,
 // which only returns their own company's client-safe data.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
+import { ENV } from './env.js';
 
-const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
-const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser
+// Production or staging is picked by the address the portal is served from (see env.js).
+const SUPABASE_URL = ENV.supabaseUrl;
+const SUPABASE_KEY = ENV.supabaseKey; // publishable: safe in the browser
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
-const STRIPE_PK = 'pk_test_51UiiZhRtzb4OsR01xeekZRWEkgVY9cNTqh54hg3yiqYPlbzCEehUMhDSUGv9cUflAI622ci2iBLMFxlhr8k5T6ET00PUo3g53y'; // publishable (safe in the browser); swap for the live one in January
+const STRIPE_PK = ENV.stripePk; // publishable (safe in the browser); set per environment in env.js
 const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
 const params = new URLSearchParams(location.search);
 const AS = params.get('as') || sessionStorage.getItem('sg-as') || '';

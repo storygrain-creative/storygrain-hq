@@ -1,8 +1,9 @@
 # client.storygrain.co: a second Netlify site on this repo with base directory "portal".
 [build]
   publish = "."
-  # Like HQ, the portal only deploys when the latest commit message includes [deploy].
-  ignore = "git log -1 --pretty=%B | grep -qF '[deploy]' && exit 1 || exit 0"
+  # Like HQ, the portal deploys only from main, and only when the latest commit message includes [deploy],
+  # so develop and PR previews never build on Netlify.
+  ignore = "[ \"$BRANCH\" = main ] && git log -1 --pretty=%B | grep -qF '[deploy]' && exit 1 || exit 0"
 
 [[headers]]
   for = "/*"
