@@ -278,7 +278,7 @@ function showTip(cell, evs) {
   tipEl.innerHTML = `<div class="mono muted">${esc(calFmt(cell.dataset.day, { weekday: 'short', month: 'short', day: 'numeric' }))}</div>${evs.map((e) => {
     const w = e.type === 'post' ? workById(e.id) : null, album = w?.folder ? albumFor(w.folder) : null, f = album?.files[0];
     return `<div class="tiprow">${f ? `<span class="tth">${stripArt(f)}</span>` : `<span class="dot ${e.type}"></span>`}<div><b>${esc(e.title)}</b><span>${esc([CAL_TYPE[e.type], e.time, w?.stage_label].filter(Boolean).join(' · '))}${album?.files.length > 1 ? ` · ${album.files.length} files` : ''}</span></div></div>`;
-  }).join('')}<div class="mono muted tiphint">Click for details</div>`;
+  }).join('')}${cell.dataset.day === calDay ? '' : '<div class="mono muted tiphint">Click for details</div>'}`;
   document.body.appendChild(tipEl);
   $$('img[data-ext]', tipEl).forEach((img) => img.onerror = () => img.remove());
   const r = cell.getBoundingClientRect(), t = tipEl.getBoundingClientRect();
@@ -287,6 +287,7 @@ function showTip(cell, evs) {
   tipEl.style.left = left + scrollX + 'px'; tipEl.style.top = top + scrollY + 'px';
 }
 function hideTip() { tipEl?.remove(); tipEl = null; }
+window.addEventListener('scroll', () => tipEl && hideTip(), { passive: true });
 
 /* ---------- media library ---------- */
 // Their Drive folder, shown inside the portal. Thumbnails and previews come straight from Drive (the folder is shared by link).
