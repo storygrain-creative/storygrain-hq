@@ -464,7 +464,8 @@ async function addonRequest(r, onDone) {
           Object.assign(patch, { stripe_item_id: j.item_id || null, stripe_invoice_id: j.invoice_id || null, billed_amount: amount });
         }
         if ($('#ad-board', s).checked) {
-          const [d] = await q(sb.from('deliverables').insert({ company_id: r.company_id, title: $('#ad-t', s).value.trim() || name, kind: $('#ad-k', s).value, stage: 'Planned', due: $('#ad-due', s).value || null, notes: `Add-on requested by the client${r.body ? ': ' + r.body : '.'}`, client_visible: true, created_by: me() }).select('id'));
+          const [d] = await q(sb.from('deliverables').insert({ company_id: r.company_id, title: $('#ad-t', s).value.trim() || name, kind: $('#ad-k', s).value, stage: 'Planned', due: $('#ad-due', s).value || null, notes: `Add-on requested by the client${r.body ? ': ' + r.body : '.'}`, client_visible: true, created_by: me(),
+            addon_amount: patch.billed_amount || null, addon_invoice_id: patch.stripe_invoice_id || null, addon_item_id: patch.stripe_item_id || null }).select('id'));
           patch.deliverable_id = d?.id || null;
         }
         await q(sb.from('client_requests').update(patch).eq('id', r.id));
@@ -1144,7 +1145,7 @@ function meetingRow(b, withCompany = false) {
     : future ? `<button class="link" data-medit="${b.id}">Edit</button><button class="link" data-mcan="${b.id}">Cancel</button>${b.manage_token ? `<button class="link" data-copy="https://hq.storygrain.co/meet/m/${b.manage_token}">Copy their reschedule link</button>` : ''}`
     : `<button class="link" data-mdel="${b.id}">Delete</button>`;
   return `<div class="mtg"><b>${fmtD(b.starts_at)} · ${fmtT(b.starts_at)}</b> ${b.status !== 'booked' ? `<span class="pill warn">${esc(b.status)}</span>` : future ? '<span class="pill sage">Upcoming</span>' : ''}${cal ? ' <span class="pill">From calendar</span>' : ''}
-    <div class="muted" style="font-size:13px">${esc(cal ? (b.title || b.name || '') : b.name || '')}${withCompany && b.companies ? ` · <a href="#/companies/${b.companies.id}">${esc(b.companies.name)}</a>` : ''}${b.address ? ' · ' + esc(b.address) : ''}</div>
+    <div class="muted" style="font-size:13px">${esc(cal ? (b.title || b.name || '') : b.name || '')}${withCompany && b.companies ? ` · <a href="#/companies/${b.companies.id}">${esc(b.companies.name)}</a>` : ''}${b.meet_url ? ` · Video call · <a href="${esc(b.meet_url)}" target="_blank" rel="noopener">Join</a>` : b.address ? ' · ' + esc(b.address) : ''}</div>
     <div class="macts">${acts}</div></div>`;
 }
 function bindMeetings(v, books, reload) {
@@ -2048,6 +2049,10 @@ async function deliverableForm(d = {}, clients, onDone) {
       : '<p class="muted" style="font-size:13px;margin:0">Add the deliverable first, then open it to upload files.</p>'}
     <label>Posted link</label><input class="input" id="dv-url" value="${esc(d.posted_url || '')}" placeholder="Once it's live">
     <label class="chk" style="font-weight:400"><input type="checkbox" id="dv-vis" ${d.client_visible === false ? '' : 'checked'}> Client can see this in their portal</label>
+    ${d.addon_amount ? `<p class="note" style="margin-top:10px"><b>Paid add-on · $${Number(d.addon_amount).toLocaleString()}</b><br><span class="muted" style="font-size:13px">${d.addon_invoice_id ? 'Invoiced. They pay it from this piece in their portal.' : 'On their next monthly invoice.'} Deleting this takes the charge back if it isn't paid yet.</span></p>`
+      : `<label class="chk" style="font-weight:400"><input type="checkbox" id="dv-paid"> Paid add-on (billed on top of their plan)</label>
+    <div id="dv-paidbox" class="hide"><div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><input class="input" id="dv-amt" type="number" step="0.01" min="1" placeholder="Amount ($)">${selectHtml('dv-when', ['Send an invoice now', 'On their next monthly invoice'], 'Send an invoice now', false)}</div>
+      <p class="muted" style="font-size:12.5px;margin:6px 0 0">Bills through Stripe. They see it on this piece in their portal with a Pay button (or on next month's invoice). Needs billing set up for this client.</p></div>`}
     <div class="act">${editing ? '<button type="button" class="btn danger sm" id="dv-del" style="margin-right:auto">Delete</button>' : ''}<button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">${editing ? 'Save' : 'Add'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
     if (editing) deliverableFiles(s, d);
@@ -2061,16 +2066,35 @@ async function deliverableForm(d = {}, clients, onDone) {
       $('#dv-rev-back', s).onclick = () => reply(true);
       $('#dv-rev-reply', s).onclick = () => reply(false);
     }
-    if (editing) $('#dv-del', s).onclick = async () => { if (!confirmBox('Delete this deliverable?')) return; await q(sb.from('deliverables').delete().eq('id', d.id)); calSync(d.company_id); s.remove(); onDone?.(); };
+    if ($('#dv-paid', s)) {
+      const price = () => { const p = ADDON_PRICE[Object.keys(ADDON_PRICE).find(k => k.toLowerCase() === $('#dv-title', s).value.trim().toLowerCase())]; if (p && !$('#dv-amt', s).value) $('#dv-amt', s).value = p; };
+      $('#dv-paid', s).onchange = () => { $('#dv-paidbox', s).classList.toggle('hide', !$('#dv-paid', s).checked); if ($('#dv-paid', s).checked) { price(); $('#dv-amt', s).focus(); } };
+    }
+    if (editing) $('#dv-del', s).onclick = async () => {
+      if (!confirmBox(d.addon_amount ? `Delete this deliverable? The $${Number(d.addon_amount).toLocaleString()} add-on charge comes off their bill (or its invoice is voided) unless it's already paid.` : 'Delete this deliverable?')) return;
+      try { if (d.addon_invoice_id || d.addon_item_id) await portalApi({ action: 'billing_manage', as: d.company_id, op: 'addon_undo', invoice_id: d.addon_invoice_id || undefined, item_id: d.addon_invoice_id ? undefined : d.addon_item_id }); }
+      catch (err) { return toast(err.message); }
+      await q(sb.from('deliverables').delete().eq('id', d.id)); calSync(d.company_id); s.remove(); onDone?.(); };
     $('#dvf', s).onsubmit = async (e) => {
       e.preventDefault();
       const row = { title: $('#dv-title', s).value.trim(), company_id: $('#dv-co', s).value, kind: $('#dv-kind', s).value, stage: $('#dv-stage', s).value, owner: $('#dv-owner', s).value || null,
         shoot_date: $('#dv-shoot', s).value || null, due: $('#dv-due', s).value || null, post_date: $('#dv-post', s).value || null, 
         notes: $('#dv-notes', s).value || null, posted_url: $('#dv-url', s).value.trim() || null, client_visible: $('#dv-vis', s).checked,
         qty: Math.max(1, Number($('#dv-qty', s).value) || 1), review_url: $('#dv-rev', s).value.trim() || null };
+      let billed = '';
+      if ($('#dv-paid', s)?.checked) {
+        const amount = Number($('#dv-amt', s).value);
+        if (!(amount > 0)) return toast('Add the add-on amount');
+        if (!row.client_visible) return toast('A paid add-on has to be visible to the client');
+        const btn = $('#dvf button:not([type])', s); btn.disabled = true;
+        try {
+          const j = await portalApi({ action: 'billing_manage', as: row.company_id, op: 'addon', description: `Add-on: ${row.title}`, amount, when: $('#dv-when', s).value.startsWith('Send') ? 'now' : 'next' });
+          Object.assign(row, { addon_amount: amount, addon_invoice_id: j.invoice_id || null, addon_item_id: j.item_id || null }); billed = j.invoice_id ? ', invoice sent' : ', on next invoice';
+        } catch (err) { btn.disabled = false; return toast(err.message); }
+      }
       if (editing) await q(sb.from('deliverables').update(row).eq('id', d.id)); else await q(sb.from('deliverables').insert(row));
       calSync(row.company_id); if (editing && d.company_id !== row.company_id) calSync(d.company_id);
-      s.remove(); toast(editing ? 'Saved' : 'Added'); onDone?.();
+      s.remove(); toast((editing ? 'Saved' : 'Added') + billed); onDone?.();
     };
   });
 }

@@ -39,6 +39,9 @@ textarea{min-height:80px;resize:vertical}
 .btn{width:100%;margin-top:18px;border:0;background:var(--forest);color:var(--cream);font:inherit;font-weight:700;font-size:16px;padding:15px;border-radius:12px;cursor:pointer}
 .btn[disabled]{opacity:.5}
 .picked{display:flex;justify-content:space-between;align-items:center;background:var(--tint);border-radius:10px;padding:10px 12px;margin-top:18px;font-weight:600}
+.fmt{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.fmt button{font:inherit;font-size:15px;font-weight:600;padding:12px;border-radius:10px;border:1px solid var(--line);background:#fffdf9;color:var(--ink);cursor:pointer}
+.fmt button.on{background:var(--forest);border-color:var(--forest);color:var(--cream)}
 .picked button{background:none;border:0;color:var(--forest);text-decoration:underline;font:inherit;cursor:pointer}
 .msg{color:var(--error);font-size:14px;margin-top:10px}
 .muted{color:var(--muted)}
@@ -72,14 +75,14 @@ const TZ = 'America/Chicago';
 const dayKey = (iso) => new Date(iso).toLocaleDateString('en-CA', { timeZone: TZ });
 const timeLbl = (iso) => new Date(iso).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 const longLbl = (iso) => new Date(iso).toLocaleString('en-US', { timeZone: TZ, weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-let data, day, slot;
+let data, day, slot, fmt = 'person';
 
 async function load() {
   try { const r = await fetch(API + '?t=' + encodeURIComponent(t || '')); data = await r.json(); if (!r.ok) throw new Error(data.error); }
   catch (e) { c.innerHTML = `<p style="margin:0">${esc(e.message || 'This link isn\'t working.')}</p>`; return; }
   if (data.company) { document.getElementById('eb').textContent = 'Storygrain × ' + data.company; }
   if (data.kind === 'shoot') { document.getElementById('h').textContent = 'Pick your shoot day'; document.getElementById('sub').textContent = `A ${data.duration / 60}-hour shoot. Eric and Austin will come to you. Times are Central.`; }
-  else document.getElementById('sub').textContent = `A ${data.duration}-minute meeting. Eric and Austin will come to you. Times are Central.`;
+  else document.getElementById('sub').textContent = `A ${data.duration}-minute meeting, in person or on a video call. Times are Central.`;
   if (!data.slots.length) { c.innerHTML = `<p style="margin:0">We don't have open times right now. Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a> and we'll find one.</p>`; return; }
   day = dayKey(data.slots[0]); draw();
 }
@@ -94,7 +97,9 @@ function draw() {
         <label for="n">Your name</label><input id="n" required autocomplete="name" value="${esc(data.name || '')}">
         <label for="e">Email</label><input id="e" type="email" required autocomplete="email" value="${esc(data.email || '')}">
         <label for="p">Phone (optional)</label><input id="p" type="tel" autocomplete="tel">
-        <label for="a">${data.kind === 'shoot' ? 'Where are we shooting?' : 'Where should we meet?'}</label><input id="a" placeholder="Your business address" autocomplete="street-address" required>
+        ${data.kind === 'shoot' ? '' : `<label>How should we meet?</label><div class="fmt" role="radiogroup"><button type="button" role="radio" data-fmt="person" aria-checked="${fmt === 'person'}" class="${fmt === 'person' ? 'on' : ''}">In person</button><button type="button" role="radio" data-fmt="video" aria-checked="${fmt === 'video'}" class="${fmt === 'video' ? 'on' : ''}">Video call</button></div>`}
+        <div id="aw" ${fmt === 'video' && data.kind !== 'shoot' ? 'hidden' : ''}><label for="a">${data.kind === 'shoot' ? 'Where are we shooting?' : 'Where should we meet?'}</label><input id="a" placeholder="Your business address" autocomplete="street-address" ${fmt === 'video' && data.kind !== 'shoot' ? '' : 'required'}></div>
+        ${data.kind === 'shoot' ? '' : `<p class="muted" id="vh" style="font-size:13px;margin:8px 0 0" ${fmt === 'video' ? '' : 'hidden'}>We'll send a Google Meet link with your calendar invite.</p>`}
         <label for="o">${data.kind === 'shoot' ? 'Anything we should plan for? (optional)' : 'Anything we should know? (optional)'}</label><textarea id="o"></textarea>
         <button class="btn" id="go">Book this time</button><div class="msg" id="m"></div>
       </form>`
@@ -102,14 +107,19 @@ function draw() {
   c.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { day = b.dataset.d; slot = null; draw(); });
   c.querySelectorAll('[data-s]').forEach(b => b.onclick = () => { slot = b.dataset.s; draw(); c.querySelector('#n').focus(); });
   if (slot) {
+    c.querySelectorAll('[data-fmt]').forEach(b => b.onclick = () => {
+      fmt = b.dataset.fmt; const video = fmt === 'video';
+      c.querySelectorAll('[data-fmt]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); });
+      c.querySelector('#aw').hidden = video; c.querySelector('#a').required = !video; c.querySelector('#vh').hidden = !video;
+    });
     c.querySelector('#chg').onclick = () => { slot = null; draw(); };
     c.querySelector('#f').onsubmit = async (e) => {
       e.preventDefault(); const go = c.querySelector('#go'); go.disabled = true; go.textContent = 'Booking…';
-      const body = { t, start: slot, name: c.querySelector('#n').value, email: c.querySelector('#e').value, phone: c.querySelector('#p').value, address: c.querySelector('#a').value, notes: c.querySelector('#o').value, company: c.querySelector('#bz')?.value || undefined };
+      const body = { t, start: slot, name: c.querySelector('#n').value, email: c.querySelector('#e').value, phone: c.querySelector('#p').value, address: fmt === 'video' && data.kind !== 'shoot' ? '' : c.querySelector('#a').value, format: data.kind === 'shoot' ? 'person' : fmt, notes: c.querySelector('#o').value, company: c.querySelector('#bz')?.value || undefined };
       const r = await fetch(API, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       const j = await r.json();
       if (!r.ok) { c.querySelector('#m').textContent = j.error; go.disabled = false; go.textContent = 'Book this time'; if (r.status === 409) { slot = null; load(); } return; }
-      c.innerHTML = `<div class="done"><div class="check">✓</div><h2 style="margin:0 0 6px">You're booked</h2><p class="muted" style="margin:0">${esc(j.when)} Central. A calendar invite is on its way to ${esc(body.email)}.</p><p class="muted">Need to change it? <a href="${esc(j.manage)}">Reschedule or cancel</a>. The link is in your invite too.</p><p class="muted">See you soon,<br>Eric &amp; Austin</p></div>`;
+      c.innerHTML = `<div class="done"><div class="check">✓</div><h2 style="margin:0 0 6px">You're booked</h2><p class="muted" style="margin:0">${esc(j.when)} Central${j.meet ? ', on a video call' : ''}. A calendar invite${j.meet ? ' with the Google Meet link' : ''} is on its way to ${esc(body.email)}.</p>${j.meet ? `<p class="muted"><a href="${esc(j.meet)}" target="_blank" rel="noopener">Google Meet link</a></p>` : ''}<p class="muted">Need to change it? <a href="${esc(j.manage)}">Reschedule or cancel</a>. The link is in your invite too.</p><p class="muted">See you soon,<br>Eric &amp; Austin</p></div>`;
       document.getElementById('h').textContent = 'See you soon';
     };
   }
@@ -123,7 +133,7 @@ async function manage() {
   const past = new Date(d.starts_at) < new Date();
   if (d.status !== 'booked') { document.getElementById('sub').textContent = ''; c.innerHTML = `<p style="margin:0">This was cancelled. Want to find a new time? Email <a href="mailto:hello@storygrain.co">hello@storygrain.co</a>.</p>`; return; }
   document.getElementById('sub').textContent = past ? 'This already happened.' : 'Need a different time? Pick one below, or cancel.';
-  const card = `<div class="picked"><span>${esc(d.when)} Central${d.address ? ' · ' + esc(d.address) : ''}</span></div>`;
+  const card = `<div class="picked"><span>${esc(d.when)} Central${d.meet_url ? ' · Video call' : d.address ? ' · ' + esc(d.address) : ''}</span>${d.meet_url ? `<a href="${esc(d.meet_url)}" target="_blank" rel="noopener" style="color:var(--forest)">Join</a>` : ''}</div>`;
   if (past) { c.innerHTML = card; return; }
   data = { slots: d.slots || [], duration: d.duration };
   let mode = 'menu';

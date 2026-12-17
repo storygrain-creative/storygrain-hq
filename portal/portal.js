@@ -130,6 +130,16 @@ function meters(m, plan) {
 const watchLabel = (kind) => /photo|carousel|graphic/i.test(kind || '') ? 'View & download' : 'Watch & download';
 // A piece's files open in Your media (its own album) when we know its folder; otherwise straight in Drive.
 const mediaLink = (d, cls) => d.folder ? `<a class="${cls}" href="#media/${encodeURIComponent(d.folder)}">${watchLabel(d.kind)}</a>` : d.files_url ? `<a class="${cls}" href="${esc(d.files_url)}" target="_blank" rel="noopener">${watchLabel(d.kind)}</a>` : '';
+// Paid add-ons: a tag on the piece, plus Pay while its invoice is open.
+const addonInv = (d) => d.addon?.invoice ? (data.billing?.invoices || []).find((i) => i.id === d.addon.invoice) : null;
+const addonTag = (d) => d.addon ? `<span class="pill addon">Add-on · ${money(d.addon.amount)}</span>` : '';
+const addonAct = (d) => {
+  if (!d.addon) return '';
+  const inv = addonInv(d);
+  if (inv?.pay_url) return `<button class="btn sm" data-pay="${inv.id}">Pay ${money(inv.amount_due)}</button>`;
+  if (inv?.status === 'paid') return `<span class="pill sage">Paid</span>`;
+  return d.addon.invoice ? '' : `<span class="pill">On your next invoice</span>`;
+};
 const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
 
 /* ---------- home ---------- */
@@ -251,7 +261,7 @@ function agendaItem(e) {
   const w = e.type === 'post' ? workById(e.id) : null;
   const meta = [CAL_TYPE[e.type], e.time, e.detail, w ? w.stage_label : e.stage].filter(Boolean).join(' · ');
   const act = w ? (w.stage === 'Client review' && data.waiting.some((x) => x.id === w.id) ? `<button class="btn sm" data-rev="${w.id}">Review</button>` : w.posted_url ? `<a class="lk" href="${esc(w.posted_url)}" target="_blank" rel="noopener">View post</a>` : '') : '';
-  return `<div class="agitem"><div class="item"><span class="dot ${e.type}"></span><div class="t"><b>${esc(e.title)}</b><span>${esc(meta)}</span></div>${act}</div>${w ? previewStrip(w) : ''}</div>`;
+  return `<div class="agitem"><div class="item"><span class="dot ${e.type}"></span><div class="t"><b>${esc(e.title)} ${w ? addonTag(w) : ''}</b><span>${esc(meta)}</span></div>${w ? addonAct(w) : ''}${act}</div>${w ? previewStrip(w) : ''}</div>`;
 }
 function previewStrip(w) {
   const album = w.folder ? albumFor(w.folder) : null;
@@ -268,6 +278,7 @@ const stripArt = (f) => { const k = kindOf(f); return (k === 'image' || k === 'v
 function bindPreview(el) {
   $$('[data-vw]', el).forEach((b) => b.onclick = () => viewer(b.dataset.vw, Number(b.dataset.i)));
   $$('[data-rev]', el).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((x) => x.id === b.dataset.rev)));
+  bindPay(el);
   $$('img[data-ext]', el).forEach((img) => img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'ext', textContent: img.dataset.ext })));
 }
 // Hovering a day on a computer shows a quick peek: titles plus the first image of anything uploaded.
@@ -534,9 +545,9 @@ function content() {
   <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
-      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
+      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''} ${addonTag(d)}</b>
         <span>${esc(d.kind)} · ${d.post_date ? `<a class="lk" href="#calendar/${d.post_date}">${d.stage === 'Posted' ? 'Posted ' : 'Goes live '}${fmtDate(d.post_date)}</a>` : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
-        <div class="row" style="gap:8px;justify-content:flex-end">${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${(d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? mediaLink(d, 'btn ghost sm') : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : (d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
+        <div class="row" style="gap:8px;justify-content:flex-end">${addonAct(d)}${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${(d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? mediaLink(d, 'btn ghost sm') : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : (d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
       ${month === months[0].start && upcomingMonth ? `<p class="hint" style="margin-top:12px">${upcomingMonth} more piece${upcomingMonth > 1 ? 's are' : ' is'} already planned for next month.</p>` : ''}</div>
     <div class="grid" style="align-content:start">
@@ -544,6 +555,7 @@ function content() {
       ${report ? `<div class="card"><h2>Monthly report</h2><div style="white-space:pre-wrap">${esc(report.summary || '')}</div>${report.link ? `<a class="btn ghost sm" style="margin-top:12px" href="${esc(report.link)}" target="_blank" rel="noopener">Open the full report</a>` : ''}</div>` : ''}
     </div></div>`;
   $$('[data-m]', v).forEach((b) => b.onclick = () => { month = b.dataset.m; content(); });
+  bindPay(v);
   $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
 }
 

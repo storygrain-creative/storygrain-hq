@@ -325,3 +325,5 @@ a.date:hover .dn{color:var(--forest)}
   .strip,.stgo,.stp{margin-left:0}
   .sth{width:68px;height:68px}
 }
+
+.pill.addon{background:var(--forest);color:var(--cream);font-weight:600;vertical-align:2px}

@@ -124,7 +124,7 @@ Deno.serve(async (req) => {
       if (m) {
         const bk = await loadBooking(m);
         if (!bk) return json({ error: "We couldn't find that meeting. Email hello@storygrain.co and we'll sort it out." }, 404);
-        const out: any = { company: bk.deals?.companies?.name || null, name: bk.name, email: bk.email, starts_at: bk.starts_at, when: fmt(new Date(bk.starts_at)), address: bk.address, status: bk.status, duration: bk.booking_links?.duration_min || 30, kind: bk.kind || "meeting", tz: TZ };
+        const out: any = { company: bk.deals?.companies?.name || null, name: bk.name, email: bk.email, starts_at: bk.starts_at, when: fmt(new Date(bk.starts_at)), address: bk.address, meet_url: bk.meet_url || null, status: bk.status, duration: bk.booking_links?.duration_min || 30, kind: bk.kind || "meeting", tz: TZ };
         if (bk.status === "booked" && new Date(bk.starts_at) > new Date() && bk.booking_links) {
           out.slots = await openSlots(bk.booking_links, await token(), { start: new Date(bk.starts_at).getTime(), end: new Date(bk.ends_at).getTime() });
         }
@@ -246,9 +246,14 @@ Deno.serve(async (req) => {
     const start = new Date(b.start), end = new Date(start.getTime() + link.duration_min * 60e3);
     const company = link.coName || b.company || name;
     const shoot = link.kind === "shoot", hours = link.duration_min / 60;
+    const video = !shoot && b.format === "video";
+    if (!video && !String(b.address || "").trim()) return json({ error: "Add where we should meet." }, 400);
+    if (video) b.address = null;
     const m = Array.from(crypto.getRandomValues(new Uint8Array(12))).map((x) => x.toString(16).padStart(2, "0")).join("");
-    const ev = await cal(tok, "calendars/primary/events?sendUpdates=all", {
-      summary: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}`,
+    // A video call gets a Google Meet link on the invite.
+    const ev = await cal(tok, `calendars/primary/events?sendUpdates=all${video ? "&conferenceDataVersion=1" : ""}`, {
+      ...(video ? { conferenceData: { createRequest: { requestId: m, conferenceSolutionKey: { type: "hangoutsMeet" } } } } : {}),
+      summary: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}${video ? " (video call)" : ""}`,
       location: b.address || undefined,
       description: description(name, b.notes || null, m, shoot, hours),
       start: { dateTime: start.toISOString(), timeZone: TZ }, end: { dateTime: end.toISOString(), timeZone: TZ },
@@ -267,7 +272,7 @@ Deno.serve(async (req) => {
       personId = p?.id || (await admin.from("people").insert({ name, email, phone: b.phone || null, company_id: link.coId, created_by: "Booking page" }).select("id").single()).data?.id;
       if (personId && link.deal_id) await admin.from("deal_people").upsert({ deal_id: link.deal_id, person_id: personId }, { onConflict: "deal_id,person_id", ignoreDuplicates: true });
     }
-    const { data: bkRow } = await admin.from("bookings").insert({ link_id: link.id, deal_id: link.deal_id, company_id: link.coId, person_id: personId, name, email, phone: b.phone || null, address: b.address || null, notes: b.notes || null, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", kind: shoot ? "shoot" : "meeting", title: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}` }).select("id").single();
+    const { data: bkRow } = await admin.from("bookings").insert({ link_id: link.id, deal_id: link.deal_id, company_id: link.coId, person_id: personId, name, email, phone: b.phone || null, address: b.address || null, meet_url: video ? ev.hangoutLink || null : null, mileage_done: video, notes: b.notes || null, starts_at: start.toISOString(), ends_at: end.toISOString(), gcal_event_id: ev.id, manage_token: m, source: "hq", kind: shoot ? "shoot" : "meeting", title: shoot ? `Storygrain shoot: ${company}` : `Storygrain + ${company}` }).select("id").single();
     if (link.coId && b.address) {
       await admin.from("companies").update({ address: b.address }).eq("id", link.coId).is("address", null);
     }
@@ -278,12 +283,12 @@ Deno.serve(async (req) => {
       return json({ ok: true, when: fmt(start), duration: link.duration_min, kind: "shoot", manage: manageUrl(m) });
     }
     if (link.deal_id) {
-      await admin.from("notes").insert({ deal_id: link.deal_id, company_id: link.deals?.company_id, person_id: personId, created_by: "Booking page", title: `Meeting booked: ${fmt(start)}`, body: `**${name}** (${email}${b.phone ? ", " + b.phone : ""}) booked through the Storygrain link.\n\n- **When:** ${fmt(start)} Central, ${link.duration_min} min\n- **Where:** ${b.address || "not given"}${b.notes ? "\n- **Their notes:** " + b.notes : ""}` });
-      const patch: any = { next_step: `Meeting ${fmt(start)}${b.address ? " at " + b.address : ""}`, last_contacted: todayCT() };
+      await admin.from("notes").insert({ deal_id: link.deal_id, company_id: link.deals?.company_id, person_id: personId, created_by: "Booking page", title: `Meeting booked: ${fmt(start)}`, body: `**${name}** (${email}${b.phone ? ", " + b.phone : ""}) booked through the Storygrain link.\n\n- **When:** ${fmt(start)} Central, ${link.duration_min} min\n- **Where:** ${video ? `Video call${ev.hangoutLink ? ` ([Google Meet](${ev.hangoutLink}))` : ""}` : b.address || "not given"}${b.notes ? "\n- **Their notes:** " + b.notes : ""}` });
+      const patch: any = { next_step: `Meeting ${fmt(start)}${video ? " (video call)" : b.address ? " at " + b.address : ""}`, last_contacted: todayCT() };
       if (link.deals?.stage === "Lead") patch.stage = "First Meeting";
       await admin.from("deals").update(patch).eq("id", link.deal_id);
     }
-    return json({ ok: true, when: fmt(start), duration: link.duration_min, manage: manageUrl(m) });
+    return json({ ok: true, when: fmt(start), duration: link.duration_min, manage: manageUrl(m), meet: video ? ev.hangoutLink || null : null });
   } catch (err) {
     console.error(err);
     return json({ error: "Something went wrong on our end. Email hello@storygrain.co and we'll get you scheduled." }, 500);
