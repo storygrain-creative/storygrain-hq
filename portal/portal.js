@@ -82,8 +82,11 @@ function shell() {
     <div class="co"><b>${esc(data.company.name)}</b>${data.plan ? `${esc(data.plan.package)} plan${data.plan.is_test ? ' · test' : ''}` : 'Client portal'}</div></div>
     <nav class="tabs">${TABS.map(([k, l]) => { const n = k === 'home' ? waiting : (data.unread?.[k] || 0); return `<a href="#${k}" data-t="${k}" class="${tab === k || (tab === 'media' && k === 'content') ? 'on' : ''}">${icon(k)}<span>${l}</span>${n ? `<span class="ct" aria-label="${n} new">${n}</span>` : ''}</a>`; }).join('')}</nav></header>
   <main class="wrap" id="v"></main>`;
-  ({ home, content, calendar: calendarView, requests, files, account, media: mediaView })[tab]();
+  if (tab === 'calendar') { const ok = /^\d{4}-\d{2}-\d{2}$/.test(routeArg); calDay = ok ? routeArg : null; if (ok) calMonth = routeArg.slice(0, 7); }
+  if (tab === 'media') mediaFocus = routeArg || null;
+  routeArg = '';
   window.scrollTo(0, 0);
+  ({ home, content, calendar: calendarView, requests, files, account, media: mediaView })[tab]();
   markSeen(tab);
 }
 // Opening Content or Requests clears that badge. "New" labels stay until the next visit.
@@ -95,7 +98,17 @@ function markSeen(t) {
 }
 function bindPay(el) { $$('[data-pay]', el).forEach((b) => b.onclick = () => paySheet((data.billing?.invoices || []).find((i) => i.id === b.dataset.pay))); }
 function go(t) { if (location.hash !== '#' + t) location.hash = t; else { tab = t; shell(); } }
-window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (data && (TABS.some(([k]) => k === t) || t === 'media')) { tab = t; shell(); } });
+// Links can point inside a page: #calendar/2027-01-14 opens that day, #media/<folder> opens that piece's album.
+let routeArg = '', backHash = 'content';
+const parseHash = (h) => { const [t, ...rest] = h.replace(/^#/, '').split('/'); return [t, decodeURIComponent(rest.join('/'))]; };
+const okTab = (t) => TABS.some(([k]) => k === t) || t === 'media';
+window.addEventListener('hashchange', (e) => {
+  const [t, arg] = parseHash(location.hash);
+  if (!data || !okTab(t)) return;
+  const [was] = parseHash(new URL(e.oldURL).hash);
+  if (t === 'media' && okTab(was) && was !== 'media') backHash = new URL(e.oldURL).hash.slice(1);
+  tab = t; routeArg = arg; shell();
+});
 
 /* ---------- pieces ---------- */
 function meters(m, plan) {
@@ -115,6 +128,8 @@ function meters(m, plan) {
   return `<div class="meters">${out.join('')}</div><div class="legend" style="margin-top:12px"><span><i style="background:var(--forest)"></i>Delivered</span><span><i style="background:var(--sage-soft)"></i>Planned</span></div>`;
 }
 const watchLabel = (kind) => /photo|carousel|graphic/i.test(kind || '') ? 'View & download' : 'Watch & download';
+// A piece's files open in Your media (its own album) when we know its folder; otherwise straight in Drive.
+const mediaLink = (d, cls) => d.folder ? `<a class="${cls}" href="#media/${encodeURIComponent(d.folder)}">${watchLabel(d.kind)}</a>` : d.files_url ? `<a class="${cls}" href="${esc(d.files_url)}" target="_blank" rel="noopener">${watchLabel(d.kind)}</a>` : '';
 const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
 
 /* ---------- home ---------- */
@@ -134,7 +149,7 @@ function home() {
   ${dueInv.length ? `<div class="card" style="margin-bottom:16px"><h2>Invoice${dueInv.length > 1 ? 's' : ''} due</h2>${dueInv.map((i) => `<div class="item"><div class="t"><b>${money(i.amount_due)}${i.period ? ' · ' + monthName(i.period) : ''}</b><span>${i.due ? 'Due ' + fmtLong(i.due) : ''}</span></div><button class="btn sm" data-pay="${i.id}">Pay</button></div>`).join('')}</div>` : ''}
   <div class="grid g2">
     <div class="card"><h2>Next two weeks<span class="mono">${fmtDate(localDay(0))} to ${fmtDate(localDay(14))}</span></h2>
-      ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><div class="date"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></div>
+      ${data.upcoming.length ? `<div class="tl">${Object.entries(byDay).map(([day, evs]) => `<div class="day"><a class="date" href="#calendar/${day}" aria-label="Open ${fmtDate(day, { month: 'long', day: 'numeric' })} on the calendar"><div class="dw">${fmtDate(day, { weekday: 'short' })}</div><div class="dn">${D(day).getDate()}</div><div class="dm">${fmtDate(day, { month: 'short' })}</div></a>
         <div class="evs">${evs.map((e) => `<div class="ev"><span class="k ${e.type.split(' ')[0]}">${esc(e.type)}</span><div><b>${esc(e.title)}</b><span>${e.at ? fmtTime(e.at) + (e.detail ? ' · ' : '') : ''}${esc(e.detail || '')}</span></div></div>`).join('')}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing scheduled in the next two weeks yet. We'll add shoots and post dates here as we plan them.</p>`}</div>
     <div class="grid" style="align-content:start">
@@ -151,31 +166,38 @@ function home() {
 }
 
 /* ---------- calendar ---------- */
-// Post dates, shoots and meetings by month. The month grid marks busy days; the list below has the details.
-let calMonth = null;
+// Post dates, shoots and meetings by month. Pick a day to see just that day below the grid, with a preview of
+// anything already uploaded. Previews open right here; "Open in Your media" jumps to that piece's album.
+let calMonth = null, calDay = null;
 const CAL_TYPE = { post: 'Goes live', shoot: 'Shoot', meeting: 'Meeting' };
+const calToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+const calFmt = (ds, o = { weekday: 'long', month: 'long', day: 'numeric' }) => new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US', { ...o, timeZone: 'UTC' });
+const workById = (id) => data.work.find((w) => w.id === id);
+const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
+function calByDay() {
+  const byDay = {};
+  (data.calendar || []).filter((e) => e.date.slice(0, 7) === calMonth).forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
+  return byDay;
+}
 function calendarView() {
-  const v = $('#v'), all = data.calendar || [];
-  const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+  const v = $('#v'), todayStr = calToday();
   if (!calMonth) calMonth = todayStr.slice(0, 7);
   const [y, m] = calMonth.split('-').map(Number);
   const first = new Date(Date.UTC(y, m - 1, 1)), days = new Date(Date.UTC(y, m, 0)).getUTCDate(), lead = first.getUTCDay();
   const label = first.toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
-  const inMonth = all.filter((e) => e.date.slice(0, 7) === calMonth);
-  const byDay = {}; inMonth.forEach((e) => (byDay[e.date] = byDay[e.date] || []).push(e));
-  const shift = (n) => { const d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); calendarView(); };
+  const byDay = calByDay();
+  if (calDay && calDay.slice(0, 7) !== calMonth) calDay = null;
+  const shift = (n) => { const d = new Date(Date.UTC(y, m - 1 + n, 1)); calMonth = d.toISOString().slice(0, 7); pickDay(null, false); };
   const cells = [];
   for (let i = 0; i < lead; i++) cells.push('<div class="cd empty" aria-hidden="true"></div>');
   for (let d = 1; d <= days; d++) {
     const ds = `${calMonth}-${String(d).padStart(2, '0')}`, ev = byDay[ds] || [];
-    cells.push(`<button class="cd${ds === todayStr ? ' today' : ''}${ev.length ? ' has' : ''}" ${ev.length ? `data-day="${ds}"` : 'disabled'} aria-label="${esc(new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' }))}${ev.length ? `, ${ev.length} ${ev.length === 1 ? 'item' : 'items'}` : ''}">
+    cells.push(`<button class="cd${ds === todayStr ? ' today' : ''}${ev.length ? ' has' : ''}${ds === calDay ? ' on' : ''}" ${ev.length ? `data-day="${ds}" aria-pressed="${ds === calDay}"` : 'disabled'} aria-label="${esc(calFmt(ds, { month: 'long', day: 'numeric' }))}${ev.length ? `, ${ev.length} ${ev.length === 1 ? 'item' : 'items'}` : ''}">
       <span class="dn">${d}</span>
       <span class="chips">${ev.slice(0, 2).map((e) => `<i class="chip ${e.type}${e.posted ? ' done' : ''}">${esc(e.type === 'post' ? e.title : CAL_TYPE[e.type])}</i>`).join('')}${ev.length > 2 ? `<i class="more">+${ev.length - 2}</i>` : ''}</span>
       <span class="dots">${ev.slice(0, 3).map((e) => `<i class="dot ${e.type}"></i>`).join('')}</span></button>`);
   }
-  const fmtDay = (ds) => new Date(ds + 'T12:00:00Z').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric', timeZone: 'UTC' });
-  const daysWith = Object.keys(byDay).sort();
-  v.innerHTML = `<div class="hello"><h1>Calendar</h1><p>When your content goes live, plus shoots and meetings with us.</p></div>
+  v.innerHTML = `<div class="hello"><h1>Calendar</h1><p>When your content goes live, plus shoots and meetings with us. Pick a day to see what's on it.</p></div>
   <div class="card cal">
     <div class="calhead"><button class="btn ghost sm" id="cprev" aria-label="Previous month">‹</button><h2>${label}</h2><button class="btn ghost sm" id="cnext" aria-label="Next month">›</button>
       ${calMonth !== todayStr.slice(0, 7) ? '<button class="linkbtn" id="ctoday">Today</button>' : ''}</div>
@@ -183,28 +205,101 @@ function calendarView() {
     <div class="grid7 wk mono">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span>${d}</span>`).join('')}</div>
     <div class="grid7">${cells.join('')}</div>
   </div>
-  <div class="card">
-    <h2>${daysWith.length ? `This month` : 'Nothing scheduled this month'}</h2>
-    ${daysWith.length ? daysWith.map((ds) => `<div class="agday" id="d-${ds}"><div class="agdate mono">${fmtDay(ds)}</div>
-      ${byDay[ds].map((e) => `<div class="item"><span class="dot ${e.type}"></span><div class="t"><b>${esc(e.title)}</b><span>${esc([CAL_TYPE[e.type], e.time, e.detail, e.type === 'post' ? e.stage : ''].filter(Boolean).join(' · '))}</span></div>
-        ${e.type === 'post' ? `<a class="btn ghost sm" href="#content">View</a>` : ''}</div>`).join('')}</div>`).join('')
-      : `<p class="muted">Post dates show up here as we plan your month.</p>`}
-  </div>`;
+  <div class="card" id="agenda"></div>`;
   $('#cprev', v).onclick = () => shift(-1);
   $('#cnext', v).onclick = () => shift(1);
-  if ($('#ctoday', v)) $('#ctoday', v).onclick = () => { calMonth = todayStr.slice(0, 7); calendarView(); };
-  $$('[data-day]', v).forEach((b) => b.onclick = () => {
-    const el = document.getElementById('d-' + b.dataset.day); if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1200);
+  if ($('#ctoday', v)) $('#ctoday', v).onclick = () => { calMonth = todayStr.slice(0, 7); pickDay(null, false); };
+  $$('[data-day]', v).forEach((b) => {
+    b.onclick = () => { hideTip(); pickDay(b.dataset.day === calDay ? null : b.dataset.day, true); };
+    if (finePointer) { b.onmouseenter = () => showTip(b, byDay[b.dataset.day]); b.onmouseleave = hideTip; }
   });
+  drawAgenda();
+  if (calDay) requestAnimationFrame(() => scrollToAgenda());
+  if (!mediaData && data.media_url) ensureMedia().then(() => { if (tab === 'calendar') drawAgenda(); });
 }
+// Selecting a day (or clearing it) redraws the calendar in place and keeps the address shareable.
+function pickDay(ds, scroll) {
+  calDay = ds;
+  history.replaceState(null, '', location.pathname + location.search + '#calendar' + (ds ? '/' + ds : ''));
+  const y = window.scrollY; calendarView(); window.scrollTo(0, y);
+  if (ds && scroll) scrollToAgenda();
+}
+function scrollToAgenda() {
+  const a = $('#agenda'); if (!a) return;
+  const r = a.getBoundingClientRect();
+  if (r.top > innerHeight - 120 || r.top < 0) a.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  a.classList.add('flash'); setTimeout(() => a.classList.remove('flash'), 1200);
+}
+function drawAgenda() {
+  const a = $('#agenda'); if (!a) return;
+  const byDay = calByDay(), daysWith = Object.keys(byDay).sort();
+  const monthLabel = new Date(calMonth + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+  if (calDay) {
+    a.innerHTML = `<h2>${esc(calFmt(calDay))}<button class="linkbtn" id="allmonth">Show all of ${monthLabel}</button></h2>
+      ${(byDay[calDay] || []).map(agendaItem).join('') || '<p class="muted">Nothing on this day.</p>'}`;
+    $('#allmonth', a).onclick = () => pickDay(null, false);
+  } else {
+    a.innerHTML = `<h2>${daysWith.length ? `All of ${monthLabel}` : `Nothing scheduled in ${monthLabel}`}</h2>
+      ${daysWith.length ? daysWith.map((ds) => `<div class="agday"><button class="agdate mono" data-pick="${ds}">${esc(calFmt(ds, { weekday: 'short', month: 'short', day: 'numeric' }))}</button>${byDay[ds].map(agendaItem).join('')}</div>`).join('')
+        : `<p class="muted">Post dates show up here as we plan your month.</p>`}`;
+    $$('[data-pick]', a).forEach((b) => b.onclick = () => pickDay(b.dataset.pick, true));
+  }
+  bindPreview(a);
+}
+// One row: what it is, plus (for posts) a strip of whatever's already uploaded for that piece.
+function agendaItem(e) {
+  const w = e.type === 'post' ? workById(e.id) : null;
+  const meta = [CAL_TYPE[e.type], e.time, e.detail, w ? w.stage_label : e.stage].filter(Boolean).join(' · ');
+  const act = w ? (w.stage === 'Client review' && data.waiting.some((x) => x.id === w.id) ? `<button class="btn sm" data-rev="${w.id}">Review</button>` : w.posted_url ? `<a class="lk" href="${esc(w.posted_url)}" target="_blank" rel="noopener">View post</a>` : '') : '';
+  return `<div class="agitem"><div class="item"><span class="dot ${e.type}"></span><div class="t"><b>${esc(e.title)}</b><span>${esc(meta)}</span></div>${act}</div>${w ? previewStrip(w) : ''}</div>`;
+}
+function previewStrip(w) {
+  const album = w.folder ? albumFor(w.folder) : null;
+  if (album && album.files.length) {
+    const max = 5, more = album.files.length - max;
+    return `<div class="strip">${album.files.slice(0, max).map((f, i) => `<button class="sth" data-vw="${album.id}" data-i="${i}" aria-label="Preview ${esc(f.name)}">${stripArt(f)}</button>`).join('')}
+      ${more > 0 ? `<a class="sth more" href="#media/${encodeURIComponent(album.id)}">+${more}</a>` : ''}</div>
+      <a class="btn ghost sm stgo" href="#media/${encodeURIComponent(album.id)}">Open in Your media</a>`;
+  }
+  if (w.folder && !mediaData && data.media_url) return `<p class="hint stp">Loading preview…</p>`;
+  return `<p class="hint stp">${['Approved', 'Posted'].includes(w.stage) ? "Files aren't uploaded yet." : "You'll see a preview here once it's ready."}</p>`;
+}
+const stripArt = (f) => { const k = kindOf(f); return (k === 'image' || k === 'video' || k === 'pdf' ? `<img loading="lazy" src="${thumb(f.id, 240)}" alt="" data-ext="${esc(extOf(f.name) || 'FILE')}">` : `<span class="ext">${esc(extOf(f.name) || 'FILE')}</span>`) + (k === 'video' ? '<span class="play sm" aria-hidden="true"><svg viewBox="0 0 24 24"><path fill="currentColor" d="M8 5v14l11-7z"/></svg></span>' : ''); };
+function bindPreview(el) {
+  $$('[data-vw]', el).forEach((b) => b.onclick = () => viewer(b.dataset.vw, Number(b.dataset.i)));
+  $$('[data-rev]', el).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((x) => x.id === b.dataset.rev)));
+  $$('img[data-ext]', el).forEach((img) => img.onerror = () => img.replaceWith(Object.assign(document.createElement('span'), { className: 'ext', textContent: img.dataset.ext })));
+}
+// Hovering a day on a computer shows a quick peek: titles plus the first image of anything uploaded.
+let tipEl = null;
+function showTip(cell, evs) {
+  hideTip(); if (!evs?.length) return;
+  tipEl = document.createElement('div'); tipEl.className = 'caltip'; tipEl.setAttribute('role', 'tooltip');
+  tipEl.innerHTML = `<div class="mono muted">${esc(calFmt(cell.dataset.day, { weekday: 'short', month: 'short', day: 'numeric' }))}</div>${evs.map((e) => {
+    const w = e.type === 'post' ? workById(e.id) : null, album = w?.folder ? albumFor(w.folder) : null, f = album?.files[0];
+    return `<div class="tiprow">${f ? `<span class="tth">${stripArt(f)}</span>` : `<span class="dot ${e.type}"></span>`}<div><b>${esc(e.title)}</b><span>${esc([CAL_TYPE[e.type], e.time, w?.stage_label].filter(Boolean).join(' · '))}${album?.files.length > 1 ? ` · ${album.files.length} files` : ''}</span></div></div>`;
+  }).join('')}<div class="mono muted tiphint">Click for details</div>`;
+  document.body.appendChild(tipEl);
+  $$('img[data-ext]', tipEl).forEach((img) => img.onerror = () => img.remove());
+  const r = cell.getBoundingClientRect(), t = tipEl.getBoundingClientRect();
+  const left = Math.min(Math.max(8, r.left + r.width / 2 - t.width / 2), innerWidth - t.width - 8);
+  const top = r.bottom + t.height + 8 < innerHeight ? r.bottom + 6 : r.top - t.height - 6;
+  tipEl.style.left = left + scrollX + 'px'; tipEl.style.top = top + scrollY + 'px';
+}
+function hideTip() { tipEl?.remove(); tipEl = null; }
 
 /* ---------- media library ---------- */
 // Their Drive folder, shown inside the portal. Thumbnails and previews come straight from Drive (the folder is shared by link).
-let mediaData = null, mediaFilter = 'all';
+let mediaData = null, mediaFilter = 'all', mediaFocus = null, mediaLoading = null;
 const picked = new Set();
+// Loaded once and shared: the calendar and content pages use it for previews, the media page for everything.
+function ensureMedia() {
+  if (mediaData || !data.media_url) return Promise.resolve(mediaData);
+  return mediaLoading ||= api('media').then((r) => (mediaData = r)).finally(() => { mediaLoading = null; });
+}
+const albumFor = (folder) => mediaData?.sections.flatMap((x) => x.albums).find((a) => a.id === folder) || null;
+const backLink = () => { const [t] = parseHash(backHash); return `<a class="back" href="#${esc(backHash)}">← ${t === 'calendar' ? 'Calendar' : t === 'home' ? 'Home' : 'Your content'}</a>`; };
 const thumb = (id, w = 480) => `https://drive.google.com/thumbnail?id=${encodeURIComponent(id)}&sz=w${w}`;
-const dlUrl = (id) => `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
 const kindOf = (f) => f.mime.startsWith('image/') ? 'image' : f.mime.startsWith('video/') ? 'video' : f.mime === 'application/pdf' ? 'pdf' : f.mime.startsWith('audio/') ? 'audio' : 'file';
 const fmtSize = (n) => !n ? '' : n > 1e9 ? (n / 1e9).toFixed(1) + ' GB' : n > 1e6 ? Math.round(n / 1e6) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB';
 const fmtDur = (t) => t == null ? '' : `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`;
@@ -213,28 +308,28 @@ const ALBUM_SHOW = 8;
 
 async function mediaView() {
   const v = $('#v');
-  v.innerHTML = `<a class="back" href="#content">← Your content</a><div class="hello"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div><div class="card"><p class="muted">Loading your media…</p></div>`;
-  if (!mediaData) {
-    try { mediaData = await api('media'); }
-    catch (e) { v.querySelector('.card').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
-  }
+  v.innerHTML = `${backLink()}<div class="hello"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div><div class="card"><p class="muted">Loading your media…</p></div>`;
+  try { await ensureMedia(); }
+  catch (e) { v.querySelector('.card').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
   if (tab !== 'media') return;
   drawMedia();
 }
 function drawMedia() {
   const v = $('#v'), secs = mediaData.sections || [];
   if (!secs.length) {
-    v.innerHTML = `<a class="back" href="#content">← Your content</a><div class="hello"><h1>Your media</h1></div><div class="card empty"><p>Nothing here yet. Finished pieces and anything you upload will show up here.</p></div>`;
+    if (mediaFocus) { mediaFocus = null; toast("That piece's files aren't uploaded yet."); }
+    v.innerHTML = `${backLink()}<div class="hello"><h1>Your media</h1></div><div class="card empty"><p>Nothing here yet. Finished pieces and anything you upload will show up here.</p></div>`;
     return;
   }
   if (mediaFilter !== 'all' && !secs.some((x) => x.key === mediaFilter)) mediaFilter = 'all';
   const count = (sec) => sec.albums.reduce((n, a) => n + a.files.length, 0);
   const shown = secs.filter((x) => mediaFilter === 'all' || x.key === mediaFilter);
-  v.innerHTML = `<a class="back" href="#content">← Your content</a>
+  if (mediaFocus && albumFor(mediaFocus)) mediaFilter = 'all';
+  v.innerHTML = `${backLink()}
   <div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div>
     <button class="btn ghost sm" id="mrf">Refresh</button></div>
   <div class="months">${[['all', 'All', secs.reduce((n, x) => n + count(x), 0)], ...secs.map((x) => [x.key, x.name, count(x)])].map(([k, l, n]) => `<button data-f="${esc(k)}" class="${mediaFilter === k ? 'on' : ''}">${esc(l)} <span class="mcount">${n}</span></button>`).join('')}</div>
-  ${shown.map((sec) => sec.albums.map((a) => `<section class="card album">
+  ${shown.map((sec) => sec.albums.map((a) => `<section class="card album" data-album="${esc(a.id)}">
     <h2><span>${esc(a.name)}</span><span class="mono">${mediaFilter === 'all' ? esc(sec.name) + ' · ' : ''}${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
     <button class="linkbtn selall" data-all="${a.id}"></button>
     <div class="mgrid">${a.files.map((f, i) => tile(f, a.id, i)).join('')}</div>
@@ -243,7 +338,7 @@ function drawMedia() {
   <div class="pickbar hide" id="pickbar" role="region" aria-label="Selected files"><span id="pk-n"></span><button class="linkbtn" id="pk-clear">Clear</button><button class="btn sm" id="pk-go">Download</button></div>
   <p class="hint" style="text-align:center;margin:18px 0 90px">Prefer Google Drive? <a href="${esc(mediaData.folder_url)}" target="_blank" rel="noopener">Open the whole folder there</a>.</p>`;
   $$('[data-f]', v).forEach((b) => b.onclick = () => { mediaFilter = b.dataset.f; drawMedia(); });
-  $('#mrf', v).onclick = () => { mediaData = null; picked.clear(); saveReady = null; mediaView(); };
+  $('#mrf', v).onclick = () => { mediaData = null; mediaFocus = null; picked.clear(); saveReady = null; mediaView(); };
   $$('[data-more]', v).forEach((b) => b.onclick = () => {
     const tiles = $$('.mtile', b.closest('.album')), open = b.dataset.open === '1';
     tiles.forEach((t, i) => t.classList.toggle('hide', open && i >= ALBUM_SHOW));
@@ -259,6 +354,16 @@ function drawMedia() {
     const ids = albumOf(b.dataset.all).files.map((f) => f.id), all = ids.every((id) => picked.has(id));
     ids.forEach((id) => all ? picked.delete(id) : picked.add(id)); syncPicks();
   });
+  // Arrived from the calendar or content page: open that piece's album and point it out.
+  if (mediaFocus) {
+    const sec = $$('.album', v).find((x) => x.dataset.album === mediaFocus);
+    mediaFocus = null;
+    if (!sec) toast("That piece's files aren't uploaded yet.");
+    else {
+      const more = $('[data-more]', sec); if (more && more.dataset.open !== '1') more.click();
+      requestAnimationFrame(() => { sec.scrollIntoView({ behavior: 'smooth', block: 'start' }); sec.classList.add('flash'); setTimeout(() => sec.classList.remove('flash'), 1600); });
+    }
+  }
   $('#pk-clear', v).onclick = () => { picked.clear(); syncPicks(); };
   $('#pk-go', v).onclick = () => savePicked();
   syncPicks();
@@ -284,6 +389,17 @@ function syncPicks(label) {
 // Saving several at once: a phone gets the share sheet (Save to Photos); a computer gets one zip.
 let saveReady = null;
 const phoneShare = () => !!navigator.canShare && matchMedia('(pointer:coarse)').matches;
+// Files come through the portal function, so saving never bounces anyone out to Google Drive.
+async function fetchFile(f) {
+  const headers = { 'content-type': 'application/json', apikey: SUPABASE_KEY, authorization: 'Bearer ' + session.access_token };
+  const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action: 'media_file', id: f.id, as: AS || undefined }) });
+  if (!r.ok) throw new Error();
+  return new File([await r.blob()], f.name, { type: f.mime });
+}
+function saveBlob(blob, name) {
+  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
 async function savePicked() {
   const go = $('#pk-go');
   if (saveReady) { // second tap on a phone: the share sheet needs a fresh tap
@@ -298,12 +414,7 @@ async function savePicked() {
   const got = [], failed = [];
   let done = 0;
   const one = async (f) => {
-    try {
-      const headers = { 'content-type': 'application/json', apikey: SUPABASE_KEY, authorization: 'Bearer ' + session.access_token };
-      const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action: 'media_file', id: f.id, as: AS || undefined }) });
-      if (!r.ok) throw new Error();
-      got.push(new File([await r.blob()], f.name, { type: f.mime }));
-    } catch { failed.push(f.name); }
+    try { got.push(await fetchFile(f)); } catch { failed.push(f.name); }
     done++; syncPicks(`Getting ${done} of ${files.length}…`);
   };
   syncPicks(`Getting 0 of ${files.length}…`);
@@ -324,8 +435,7 @@ async function savePicked() {
     blob = await zip.generateAsync({ type: 'blob', compression: 'STORE' });
     name = `${data.company.name} media.zip`.replace(/[\/:*?"<>|]+/g, ' ');
   }
-  const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: name });
-  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  saveBlob(blob, name);
   picked.clear(); go.disabled = false; syncPicks(); toast('Downloaded');
 }
 function tile(f, albumId, i) {
@@ -353,10 +463,22 @@ function viewer(albumId, idx) {
       : `<div class="nopv"><span class="ext big">${esc(extOf(f.name) || 'FILE')}</span><p>No preview for this kind of file. Download it to open it.</p></div>`;
     bg.innerHTML = `<div class="viewer" role="dialog" aria-modal="true" aria-label="${esc(f.name)}">
       <div class="vtop"><div class="vt"><b>${esc(f.name)}</b><span>${esc(album.name)} · ${i + 1} of ${album.files.length}${f.size ? ' · ' + fmtSize(f.size) : ''}</span></div>
-        <a class="btn sm" href="${dlUrl(f.id)}" target="_blank" rel="noopener">Download</a><button class="vx" aria-label="Close">×</button></div>
+        <button class="btn sm vdl">Download</button><button class="vx" aria-label="Close">×</button></div>
       <div class="vstage">${k !== 'file' ? '<span class="vload">Loading preview…</span>' : ''}${stage}
         ${album.files.length > 1 ? `<button class="vnav prev" aria-label="Previous">‹</button><button class="vnav next" aria-label="Next">›</button>` : ''}</div></div>`;
     $('.vx', bg).onclick = close;
+    // A phone gets the share sheet (Save to Photos), which needs a second tap once the file is ready.
+    const dl = $('.vdl', bg); let ready = null;
+    dl.onclick = async () => {
+      if (ready) { try { await navigator.share({ files: [ready] }); } catch (e) { if (e.name !== 'AbortError') saveBlob(ready, f.name); } ready = null; dl.textContent = 'Download'; return; }
+      dl.disabled = true; dl.textContent = 'Getting…';
+      try {
+        const file = await fetchFile(f);
+        if (phoneShare() && navigator.canShare({ files: [file] })) { ready = file; dl.textContent = 'Save'; toast('Ready. Tap Save, then Save to Photos.'); }
+        else { saveBlob(file, f.name); dl.textContent = 'Download'; toast('Downloaded'); }
+      } catch { dl.textContent = 'Download'; toast("Couldn't download that. Try again."); }
+      dl.disabled = false;
+    };
     if (album.files.length > 1) { $('.prev', bg).onclick = () => step(-1); $('.next', bg).onclick = () => step(1); }
   };
   bg.onclick = (e) => { if (e.target === bg) close(); };
@@ -378,7 +500,7 @@ function reviewSheet(w) {
   if (!w) return;
   sheet(`<p class="mono muted" style="margin:0 0 6px">${esc(w.kind)}</p><h2>${esc(w.title)}</h2>
     <p class="muted" style="margin:6px 0 16px">${w.due ? `Please review by ${fmtLong(w.due)}. ` : ''}Each piece includes one round of changes${w.rounds ? `, and this one has had ${w.rounds}` : ''}.</p>
-    ${w.files_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.files_url)}" target="_blank" rel="noopener">${watchLabel(w.kind)}</a>` : w.review_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.review_url)}" target="_blank" rel="noopener">Watch it</a>` : `<p class="hint">We'll add a link to watch it here.</p>`}
+    ${w.folder || w.files_url ? mediaLink(w, 'btn ghost wide') : w.review_url ? `<a class="btn ghost" style="width:100%" href="${esc(w.review_url)}" target="_blank" rel="noopener">Watch it</a>` : `<p class="hint">We'll add a link to watch it here.</p>`}
     <div id="chg" class="hide"><label for="fb">What would you like changed?</label><textarea id="fb" placeholder="Be as specific as you can. Timestamps help for videos."></textarea></div>
     <div class="err" id="rerr"></div>
     <div class="act" id="a1"><button class="btn ghost" id="ch">Request changes</button><button class="btn" id="ap">Approve</button></div>
@@ -389,6 +511,7 @@ function reviewSheet(w) {
       try { const r = await api('review', { id: w.id, decision, feedback: $('#fb', bg).value }); bg.remove(); toast(r.message); await load(); }
       catch (e) { $('#rerr', bg).textContent = e.message; btns.forEach((b) => b.disabled = false); }
     };
+    $$('a[href^="#media/"]', bg).forEach((a) => a.addEventListener('click', () => bg.remove()));
     $('#ap', bg).onclick = () => done('approve');
     $('#ch', bg).onclick = () => { $('#chg', bg).classList.remove('hide'); $('#a1', bg).classList.add('hide'); $('#a2', bg).classList.remove('hide'); $('#fb', bg).focus(); };
     $('#bk', bg).onclick = () => { $('#chg', bg).classList.add('hide'); $('#a1', bg).classList.remove('hide'); $('#a2', bg).classList.add('hide'); };
@@ -411,8 +534,8 @@ function content() {
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
       ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
-        <span>${esc(d.kind)} · ${d.post_date ? (d.stage === 'Posted' ? 'Posted ' : 'Goes live ') + fmtDate(d.post_date) : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
-        <div class="row" style="gap:8px;justify-content:flex-end">${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${d.files_url && ['Approved', 'Posted'].includes(d.stage) ? `<a class="btn ghost sm" href="${esc(d.files_url)}" target="_blank" rel="noopener">${watchLabel(d.kind)}</a>` : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : d.files_url && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
+        <span>${esc(d.kind)} · ${d.post_date ? `<a class="lk" href="#calendar/${d.post_date}">${d.stage === 'Posted' ? 'Posted ' : 'Goes live '}${fmtDate(d.post_date)}</a>` : d.due ? 'Due ' + fmtDate(d.due) : ''}</span></div>
+        <div class="row" style="gap:8px;justify-content:flex-end">${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${(d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? mediaLink(d, 'btn ghost sm') : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : (d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
       ${month === months[0].start && upcomingMonth ? `<p class="hint" style="margin-top:12px">${upcomingMonth} more piece${upcomingMonth > 1 ? 's are' : ' is'} already planned for next month.</p>` : ''}</div>
     <div class="grid" style="align-content:start">
@@ -613,10 +736,10 @@ async function boot() {
   session = s.session;
   sb.auth.onAuthStateChange((_e, ns) => { session = ns; });
   if (!session) return renderLogin(hashErr ? 'That link expired or was already used. Send yourself a new one.' : '');
-  const t = location.hash.slice(1);
-  const okTab = TABS.some(([k]) => k === t) || t === 'media';
-  tab = okTab ? t : 'home';
-  if (!okTab) history.replaceState(null, '', location.pathname + location.search + '#home');
+  const [t, arg] = parseHash(location.hash);
+  tab = okTab(t) ? t : 'home';
+  routeArg = okTab(t) ? arg : '';
+  if (!okTab(t)) history.replaceState(null, '', location.pathname + location.search + '#home');
   app.innerHTML = `<div class="wrap"><div class="skel"></div></div>`;
   try { await load(); }
   catch (e) {
