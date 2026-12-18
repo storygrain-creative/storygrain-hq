@@ -126,6 +126,11 @@ async function readableSheet(t: Record<string, any[]>) {
   await sheetsApi(token, `${SHEETS}/${id}/values:batchClear`, { ranges: tabs.map((x) => `'${x}'`) });
   await sheetsApi(token, `${SHEETS}/${id}/values:batchUpdate`, { valueInputOption: "RAW",
     data: tabs.map((x) => ({ range: `'${x}'!A1`, values: [[data._stamp], ...data[x].map((row: unknown[]) => row.map(cell))] })) });
+  // Size the columns to fit, capped so long notes don't make one column huge.
+  const after = await sheetsApi(token, `${SHEETS}/${id}?fields=sheets.properties(sheetId,title)`);
+  const ids = after.sheets.filter((x: any) => tabs.includes(x.properties.title)).map((x: any) => x.properties.sheetId);
+  await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: ids.map((sheetId: number) => ({ autoResizeDimensions: { dimensions: { sheetId, dimension: "COLUMNS", startIndex: 0, endIndex: 12 } } })) });
+  await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: ids.map((sheetId: number) => ({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: 3, endIndex: 4 }, properties: { pixelSize: 420 }, fields: "pixelSize" } })).filter((_: unknown, i: number) => after.sheets.filter((x: any) => tabs.includes(x.properties.title))[i].properties.title === "Notes") });
   return `Sheet updated (https://docs.google.com/spreadsheets/d/${id})`;
 }
 
