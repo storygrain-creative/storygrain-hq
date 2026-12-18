@@ -130,7 +130,10 @@ async function readableSheet(t: Record<string, any[]>) {
   const after = await sheetsApi(token, `${SHEETS}/${id}?fields=sheets.properties(sheetId,title)`);
   const ids = after.sheets.filter((x: any) => tabs.includes(x.properties.title)).map((x: any) => x.properties.sheetId);
   await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: ids.map((sheetId: number) => ({ autoResizeDimensions: { dimensions: { sheetId, dimension: "COLUMNS", startIndex: 0, endIndex: 12 } } })) });
-  await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: ids.map((sheetId: number) => ({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: 3, endIndex: 4 }, properties: { pixelSize: 420 }, fields: "pixelSize" } })).filter((_: unknown, i: number) => after.sheets.filter((x: any) => tabs.includes(x.properties.title))[i].properties.title === "Notes") });
+  // Column A would stretch to fit the long "Last updated" line, so it gets a fixed width; Notes' text column too.
+  const named = after.sheets.filter((x: any) => tabs.includes(x.properties.title));
+  const width = (sheetId: number, col: number, px: number) => ({ updateDimensionProperties: { range: { sheetId, dimension: "COLUMNS", startIndex: col, endIndex: col + 1 }, properties: { pixelSize: px }, fields: "pixelSize" } });
+  await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: [...named.map((x: any) => width(x.properties.sheetId, 0, 220)), ...named.filter((x: any) => x.properties.title === "Notes").map((x: any) => width(x.properties.sheetId, 3, 480))] });
   return `Sheet updated (https://docs.google.com/spreadsheets/d/${id})`;
 }
 
