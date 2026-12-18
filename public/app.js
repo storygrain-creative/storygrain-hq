@@ -5,6 +5,18 @@ const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publis
 const TEAM_EMAIL = 'hello@storygrain.co';
 // Read before Supabase clears it from the address bar.
 const LINK_TYPE = new URLSearchParams(location.hash.slice(1)).get('type') || new URLSearchParams(location.search).get('type');
+// A thin bar across the top while the server is working, so a slow click never looks frozen.
+// It wraps fetch before the Supabase client is made, so every server call counts. Waits 250ms so quick calls don't flash it.
+const busy = (() => {
+  let n = 0, t; const el = document.createElement('div'); el.className = 'busybar'; el.setAttribute('aria-hidden', 'true');
+  const add = () => document.body.append(el); document.body ? add() : document.addEventListener('DOMContentLoaded', add);
+  return (d) => { n = Math.max(0, n + d); clearTimeout(t); if (n) t = setTimeout(() => el.classList.add('on'), 250); else el.classList.remove('on'); };
+})();
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (u, o) => {
+  if (!String(u?.url || u).startsWith(SUPABASE_URL)) return nativeFetch(u, o);
+  busy(1); return nativeFetch(u, o).finally(() => busy(-1));
+};
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY);
 
 const STAGES = ['Lead','First Meeting','Demo / Proposal','Verbal Yes','Signed','Active Client','Lost'];
@@ -2003,18 +2015,27 @@ async function deliverableFiles(s, d) {
     } catch (e) { box.textContent = e.message; }
   };
   show();
+  // Each upload gets a thin full-width bar. While anything is uploading, a warning shows and closing the tab asks first.
+  let uploading = 0;
+  const guard = (e) => { e.preventDefault(); e.returnValue = ''; };
+  const warn = () => { let w = $('#dv-upwarn', s);
+    if (uploading && !w) { w = document.createElement('div'); w.id = 'dv-upwarn'; w.className = 'upwarn'; w.textContent = "Uploading. Don't close this tab until it finishes."; box.before(w); addEventListener('beforeunload', guard); }
+    if (!uploading && w) { w.remove(); removeEventListener('beforeunload', guard); } };
   $('#dv-up', s).onchange = async (e) => {
     const files = [...e.target.files]; e.target.value = '';
+    uploading += files.length; warn();
     for (const f of files) {
-      const row = document.createElement('div'); row.style.cssText = 'font-size:13px;padding:3px 0';
-      row.innerHTML = `${esc(f.name)} <span class="muted">${fsize(f.size)} · <span class="pct">starting</span></span>`; box.prepend(row);
+      const row = document.createElement('div'); row.className = 'uprow';
+      row.innerHTML = `<div class="upt"><span>${esc(f.name)}</span><span class="muted">${fsize(f.size)} · <span class="pct">starting</span></span></div><div class="upbar"><i></i></div>`; box.prepend(row);
+      const bar = $('.upbar i', row), pct = $('.pct', row);
       try {
         const j = await driveApi({ action: 'upload_session', deliverable_id: d.id, name: f.name, mime: f.type || 'application/octet-stream', size: f.size, origin: location.origin });
         await new Promise((res, rej) => { const x = new XMLHttpRequest(); x.open('PUT', j.upload_url); x.setRequestHeader('content-type', f.type || 'application/octet-stream');
-          x.upload.onprogress = (ev) => { if (ev.lengthComputable) $('.pct', row).textContent = Math.round(ev.loaded / ev.total * 100) + '%'; };
+          x.upload.onprogress = (ev) => { if (ev.lengthComputable) { const p = Math.round(ev.loaded / ev.total * 100); pct.textContent = p + '%'; bar.style.width = p + '%'; } };
           x.onload = () => x.status < 300 ? res() : rej(new Error('Upload failed (' + x.status + ')')); x.onerror = () => rej(new Error('Upload failed. Check your connection.')); x.send(f); });
-        $('.pct', row).textContent = 'uploaded';
-      } catch (err) { $('.pct', row).textContent = err.message; $('.pct', row).style.color = 'var(--error)'; }
+        pct.textContent = 'uploaded'; bar.style.width = '100%'; row.classList.add('done');
+      } catch (err) { pct.textContent = err.message; pct.style.color = 'var(--error)'; row.classList.add('fail'); }
+      uploading--; warn();
     }
     show();
   };
@@ -2070,7 +2091,7 @@ async function delivery(clientId, openId) {
     <div class="card stat"><div class="n">${thisMonth.filter(i => i.stage === 'Posted').length}</div><div class="l mono muted">Posted this month</div></div>
     <div class="card stat"><div class="n">${items.filter(i => i.stage === 'Client review').length}</div><div class="l mono muted">Waiting on client</div></div>
     <div class="card stat"><div class="n">${items.filter(late).length}</div><div class="l mono muted">Past due</div></div></div>
-  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span>${archived.length ? `<a class="link" href="#/delivery/${clientId || 'all'}/archive" style="margin-left:auto;font-size:13px">Archive (${archived.length})</a>` : ''}<span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
+  <div class="toolbar"><span class="muted only-d" style="font-size:13px">Drag a card to move it.</span><span style="margin-left:auto;display:flex;gap:16px;align-items:center;font-size:13px">${clientId ? `<a class="link" id="dv-drive" target="_blank" rel="noopener" style="display:none">Open their Google Drive</a>` : ''}${archived.length ? `<a class="link" href="#/delivery/${clientId || 'all'}/archive">Archive (${archived.length})</a>` : ''}</span><span class="muted only-m" style="font-size:13px">Swipe for more stages. Tap a card to edit or move it.</span></div>
   <div class="board">${DSTAGES.map(sg => { const col = items.filter(i => i.stage === sg); return `<div class="col" data-stage="${sg}"><h3>${sg}<span class="mono">${col.length}</span></h3>
     ${col.map((i, n) => `<div class="deal" draggable="true" data-id="${i.id}" style="animation-delay:${n * 40}ms"><b>${esc(i.title)}</b>
       ${!clientId ? `<div class="ns"><a href="#/companies/${i.company_id}" data-stop>${esc(i.companies?.name || '')}</a></div>` : '<div style="height:8px"></div>'}
@@ -2082,6 +2103,9 @@ async function delivery(clientId, openId) {
     c.ondragend = () => c.classList.remove('drag');
     c.onclick = (e) => { if (e.target.closest('[data-stop]')) return; deliverableForm(items.find(i => i.id === c.dataset.id), clients, () => delivery(clientId)); };
   });
+  // Their company folder in the shared Drive, when one exists (it's made with the first deliverable upload or portal invite).
+  if (clientId) sb.from('companies').select('drive_folder_id').eq('id', clientId).maybeSingle().then(({ data }) => {
+    const a = $('#dv-drive', v); if (a && data?.drive_folder_id) { a.href = 'https://drive.google.com/drive/folders/' + data.drive_folder_id; a.style.display = ''; } });
   if (openId) { const it = items.find(i => i.id === openId); if (it) deliverableForm(it, clients, () => delivery(clientId)); history.replaceState(null, '', '#/delivery/' + (clientId || '')); }
   $$('.col', v).forEach(col => {
     col.ondragover = (e) => { e.preventDefault(); col.classList.add('over'); };

@@ -5,6 +5,18 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser
+// A thin bar across the top while the server is working, so a slow click never looks frozen.
+// It wraps fetch before the Supabase client is made, so every server call counts. Waits 250ms so quick calls don't flash it.
+const busy = (() => {
+  let n = 0, t; const el = document.createElement('div'); el.className = 'busybar'; el.setAttribute('aria-hidden', 'true');
+  const add = () => document.body.append(el); document.body ? add() : document.addEventListener('DOMContentLoaded', add);
+  return (d) => { n = Math.max(0, n + d); clearTimeout(t); if (n) t = setTimeout(() => el.classList.add('on'), 250); else el.classList.remove('on'); };
+})();
+const nativeFetch = window.fetch.bind(window);
+window.fetch = (u, o) => {
+  if (!String(u?.url || u).startsWith(SUPABASE_URL)) return nativeFetch(u, o);
+  busy(1); return nativeFetch(u, o).finally(() => busy(-1));
+};
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
 const STRIPE_PK = 'pk_test_51UiiZhRtzb4OsR01xeekZRWEkgVY9cNTqh54hg3yiqYPlbzCEehUMhDSUGv9cUflAI622ci2iBLMFxlhr8k5T6ET00PUo3g53y'; // publishable (safe in the browser); swap for the live one in January
 const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
