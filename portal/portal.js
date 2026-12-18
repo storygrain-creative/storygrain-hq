@@ -364,7 +364,7 @@ async function mediaView() {
 }
 // The library is grouped by month (newest first), matching the calendar. Albums carry the month they go live.
 const mediaOpen = new Set();
-const monthName = (m) => /^\d{4}-\d{2}$/.test(m) ? new Date(m + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Other';
+const albumMonth = (m) => /^\d{4}-\d{2}$/.test(m) ? new Date(m + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Other';
 function byMonth(secs) {
   const groups = new Map();
   secs.forEach((sec) => sec.albums.forEach((a) => { const m = a.month || ''; if (!groups.has(m)) groups.set(m, []); groups.get(m).push({ a, sec }); }));
@@ -386,7 +386,7 @@ function drawMedia() {
     <button class="btn ghost sm" id="mrf">Refresh</button></div>
   <div class="months">${[['all', 'All', secs.reduce((n, x) => n + count(x), 0)], ...secs.map((x) => [x.key, x.name, count(x)])].map(([k, l, n]) => `<button data-f="${esc(k)}" class="${mediaFilter === k ? 'on' : ''}">${esc(l)} <span class="mcount">${n}</span></button>`).join('')}</div>
   ${byMonth(shown).map(([m, list], mi) => { const open = mediaOpen.has(m) || (!mediaOpen.size && mi < 2) || list.some(({ a }) => a.id === mediaFocus); return `<div class="mmonth${open ? '' : ' shut'}" data-mm="${m}">
-    <button class="mmh" data-mt="${m}" aria-expanded="${open}"><span>${esc(monthName(m))}</span><span class="mono">${list.reduce((n, { a }) => n + a.files.length, 0)} files · ${open ? 'Hide' : 'Show'}</span></button>
+    <button class="mmh" data-mt="${m}" aria-expanded="${open}"><span>${esc(albumMonth(m))}</span><span class="mono">${list.reduce((n, { a }) => n + a.files.length, 0)} files · ${open ? 'Hide' : 'Show'}</span></button>
     ${list.map(({ a, sec }) => `<section class="card album" data-album="${esc(a.id)}">
     <h2><span>${esc(a.name)}</span><span class="mono">${esc(sec.name)} · ${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
     <button class="linkbtn selall" data-all="${a.id}"></button>
