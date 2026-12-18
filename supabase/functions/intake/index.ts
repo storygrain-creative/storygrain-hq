@@ -1,7 +1,7 @@
 // Website forms into HQ (replaces the Attio sync on storygrain.co).
 //  contact        -> company + person, deal (new Lead or existing), note with their message, task for tomorrow
 //  content-check  -> same, with their answers as the note
-//  agreement      -> company's deal moves to Signed with package and value, note with the signed PDF, kickoff task
+//  agreement      -> company's deal moves to Signed with package and value, signed PDF filed in Drive (Contracts / client), note, kickoff task
 // Called by storygrain.co's Netlify function after Netlify has spam-checked the submission.
 // It can only do what submitting the public website forms already does, so it needs no secret.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -74,18 +74,61 @@ async function lead(d: any, source: string, noteTitle: string, noteBody: string,
   return { company_id: companyId, deal_id: deal.id, new_deal: isNew };
 }
 
+// Every signed agreement is also filed in hello@'s Google Drive: Contracts / <client> / <date> signed agreement.pdf
+const DAPI = "https://www.googleapis.com/drive/v3/files";
+async function googleToken() {
+  const sec = async (k: string) => (await admin.from("app_secrets").select("value").eq("key", k).maybeSingle()).data?.value as string | undefined;
+  if (!/auth\/drive(\s|$)/.test((await sec("google_scopes")) || "")) throw new Error("no Drive access");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: Deno.env.get("GOOGLE_CLIENT_ID")!, client_secret: Deno.env.get("GOOGLE_CLIENT_SECRET")!, refresh_token: (await sec("gmail_refresh_token"))!, grant_type: "refresh_token" }) }).then((r) => r.json());
+  if (!r.access_token) throw new Error("Google token refresh failed");
+  return r.access_token as string;
+}
+async function gfolder(tok: string, name: string, parent = "root") {
+  const q = (x: string) => x.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const where = `mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${q(name)}' and '${parent}' in parents`;
+  const found = await fetch(`${DAPI}?q=${encodeURIComponent(where)}&fields=files(id)&orderBy=createdTime&pageSize=1`, { headers: { authorization: `Bearer ${tok}` } }).then((r) => r.json());
+  if (found.files?.[0]) return found.files[0].id as string;
+  const made = await fetch(`${DAPI}?fields=id`, { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" },
+    body: JSON.stringify({ name, mimeType: "application/vnd.google-apps.folder", ...(parent !== "root" ? { parents: [parent] } : {}) }) }).then((r) => r.json());
+  if (!made.id) throw new Error("Drive folder: " + JSON.stringify(made.error || made));
+  return made.id as string;
+}
+async function fileContract(pdfUrl: string, business: string, d: any) {
+  // Only the file Netlify stored for this submission, and only a real PDF. This endpoint is public, so nothing else gets filed.
+  const host = new URL(pdfUrl).hostname;
+  if (!/(^|\.)(netlify\.com|netlify\.app|amazonaws\.com|storygrain\.co)$/.test(host)) throw new Error("unexpected PDF host " + host);
+  const res = await fetch(pdfUrl);
+  if (!res.ok) throw new Error("PDF fetch " + res.status);
+  const bytes = new Uint8Array(await res.arrayBuffer());
+  if (bytes.length > 20 * 1024 * 1024 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") throw new Error("not a PDF");
+  const tok = await googleToken();
+  const clean = (x: string) => String(x || "").replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 100) || "Client";
+  const folder = await gfolder(tok, clean(business), await gfolder(tok, "Contracts"));
+  const name = `${today()} signed agreement${d.package ? ` (${clean(d.package)})` : ""}.pdf`;
+  const boundary = "sg" + crypto.randomUUID();
+  const head = new TextEncoder().encode(`--${boundary}\r\ncontent-type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({ name, parents: [folder], description: [d.name && `Signed by ${d.name}${d.title ? ", " + d.title : ""}`, d.agreement_version && `Agreement ${d.agreement_version}`].filter(Boolean).join(". ") })}\r\n--${boundary}\r\ncontent-type: application/pdf\r\n\r\n`);
+  const tail = new TextEncoder().encode(`\r\n--${boundary}--`);
+  const body = new Uint8Array(head.length + bytes.length + tail.length); body.set(head); body.set(bytes, head.length); body.set(tail, head.length + bytes.length);
+  const up = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", { method: "POST", headers: { authorization: `Bearer ${tok}`, "content-type": `multipart/related; boundary=${boundary}` }, body }).then((r) => r.json());
+  if (!up.webViewLink) throw new Error("Drive upload: " + JSON.stringify(up.error || up));
+  return up.webViewLink as string;
+}
+
 async function signed(d: any) {
   const companyId = await findOrMakeCompany(d);
   const personId = await findOrMakePerson(d, companyId);
   const { deal } = await dealFor(companyId, personId, d, "Website contact form");
   const pdf = d.signed_agreement && (d.signed_agreement.url || d.signed_agreement);
+  let filed = "";
+  if (typeof pdf === "string" && pdf) filed = await fileContract(pdf, d.business || d.name, d).catch((e) => { console.error("contract filing", e); return ""; });
   await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: deal.value || PRICE[d.package] || null, last_contacted: today(),
     next_step: `Signed the ${d.package || ""} agreement. Set up their client portal (plan, login, billing), then schedule the kickoff.` }).eq("id", deal.id);
   const { data: link } = await admin.from("deal_people").select("person_id").eq("deal_id", deal.id).eq("person_id", personId).maybeSingle();
   if (!link) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: personId });
   await admin.from("notes").insert({ deal_id: deal.id, company_id: companyId, person_id: personId, created_by: "Website", title: `Signed agreement (${d.package || "package"})`,
     body: [`**Signed by** ${d.name}${d.title ? ", " + d.title : ""} for ${d.business}`, `**Package:** ${d.package || ""} ${d.monthly_fee ? "(" + d.monthly_fee + ")" : ""}`, d.start_month ? `**First month:** ${d.start_month}` : "",
-      d.signed_at ? `**Signed:** ${d.signed_at}` : "", d.address ? `**Address:** ${d.address}` : "", d.phone ? `**Phone:** ${d.phone}` : "", pdf ? `[Signed PDF](${pdf})` : "", d.agreement_version ? `Agreement ${d.agreement_version}` : ""].filter(Boolean).join("\n\n") });
+      d.signed_at ? `**Signed:** ${d.signed_at}` : "", d.address ? `**Address:** ${d.address}` : "", d.phone ? `**Phone:** ${d.phone}` : "", filed ? `[Signed PDF in Drive](${filed}) (Contracts / ${d.business || d.name})` : pdf ? `[Signed PDF](${pdf})` : "", d.agreement_version ? `Agreement ${d.agreement_version}` : ""].filter(Boolean).join("\n\n") });
   await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: set up their client portal and billing, then schedule the kickoff.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
   return { company_id: companyId, deal_id: deal.id, signed: true };
 }
