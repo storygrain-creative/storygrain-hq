@@ -2166,7 +2166,9 @@ async function deliverableForm(d = {}, clients, onDone) {
       : '<p class="muted" style="font-size:13px;margin:0">Add the deliverable first, then open it to upload files.</p>'}
     <label>Posted link</label><input class="input" id="dv-url" value="${esc(d.posted_url || '')}" placeholder="Once it's live">
     <label class="chk" style="font-weight:400"><input type="checkbox" id="dv-vis" ${d.client_visible === false ? '' : 'checked'}> Client can see this in their portal</label>
-    ${d.addon_amount ? `<p class="note" style="margin-top:10px"><b>Paid add-on · $${Number(d.addon_amount).toLocaleString()}</b><br><span class="muted" style="font-size:13px">${d.addon_invoice_id ? 'Invoiced. They pay it from this piece in their portal.' : 'On their next monthly invoice.'} Deleting this takes the charge back if it isn't paid yet.</span></p>`
+    ${d.addon_amount ? `<p class="note" style="margin-top:10px"><b>Paid add-on · $${Number(d.addon_amount).toLocaleString()}</b><br><span class="muted" style="font-size:13px">${d.addon_invoice_id ? 'Invoiced. They pay it from this piece in their portal.' : 'On their next monthly invoice.'} Deleting this takes the charge back if it isn't paid yet.</span>
+      <br><button type="button" class="link" id="dv-amtchg" style="font-size:13px;margin-top:6px">Change amount</button>
+      <span id="dv-amtbox" class="hide" style="display:flex;gap:8px;align-items:center;margin-top:8px"><input class="input" id="dv-newamt" type="number" step="0.01" min="1" value="${Number(d.addon_amount)}" style="max-width:140px"><button type="button" class="btn sm" id="dv-amtsave">Save amount</button><button type="button" class="link" id="dv-amtx" style="font-size:13px">Cancel</button></span></p>`
       : `<label class="chk" style="font-weight:400"><input type="checkbox" id="dv-paid"> Paid add-on (billed on top of their plan)</label>
     <div id="dv-paidbox" class="hide"><div style="display:grid;grid-template-columns:1fr 2fr;gap:8px"><input class="input" id="dv-amt" type="number" step="0.01" min="1" placeholder="Amount ($)">${selectHtml('dv-when', ['Send an invoice now', 'On their next monthly invoice'], 'Send an invoice now', false)}</div>
       <p class="muted" style="font-size:12.5px;margin:6px 0 0">Bills through Stripe. They see it on this piece in their portal with a Pay button (or on next month's invoice). Needs billing set up for this client.</p></div>`}
@@ -2189,6 +2191,24 @@ async function deliverableForm(d = {}, clients, onDone) {
     if ($('#dv-paid', s)) {
       const price = () => { const p = ADDON_PRICE[Object.keys(ADDON_PRICE).find(k => k.toLowerCase() === $('#dv-title', s).value.trim().toLowerCase())]; if (p && !$('#dv-amt', s).value) $('#dv-amt', s).value = p; };
       $('#dv-paid', s).onchange = () => { $('#dv-paidbox', s).classList.toggle('hide', !$('#dv-paid', s).checked); if ($('#dv-paid', s).checked) { price(); $('#dv-amt', s).focus(); } };
+    }
+    // Fix an add-on's amount after it's approved: edits next month's charge, or reissues an unpaid invoice.
+    if ($('#dv-amtchg', s)) {
+      const box = $('#dv-amtbox', s), toggle = (on) => { box.classList.toggle('hide', !on); box.style.display = on ? 'flex' : 'none'; $('#dv-amtchg', s).classList.toggle('hide', on); };
+      toggle(false); $('#dv-amtchg', s).onclick = () => toggle(true); $('#dv-amtx', s).onclick = () => toggle(false);
+      $('#dv-amtsave', s).onclick = async () => {
+        const amount = Number($('#dv-newamt', s).value); if (!(amount > 0)) return toast('Add the new amount');
+        if (amount === Number(d.addon_amount)) return toggle(false);
+        if (d.addon_invoice_id && !confirmBox(`Their $${Number(d.addon_amount).toLocaleString()} invoice gets voided and a new one for $${amount.toLocaleString()} is sent. OK?`)) return;
+        const b = $('#dv-amtsave', s); b.disabled = true;
+        try {
+          const j = await portalApi({ action: 'billing_manage', as: d.company_id, op: 'addon_change', amount, description: d.title, item_id: d.addon_item_id || undefined, invoice_id: d.addon_invoice_id || undefined });
+          const ids = { addon_amount: amount, addon_item_id: j.item_id || null, addon_invoice_id: j.invoice_id || null };
+          await q(sb.from('deliverables').update(ids).eq('id', d.id));
+          await q(sb.from('client_requests').update({ billed_amount: amount, stripe_item_id: ids.addon_item_id, stripe_invoice_id: ids.addon_invoice_id }).eq('deliverable_id', d.id));
+          Object.assign(d, ids); toast(j.message); s.remove(); deliverableForm(d, clients, onDone);
+        } catch (err) { toast(err.message); b.disabled = false; }
+      };
     }
     if (editing) $('#dv-del', s).onclick = async () => {
       if (!confirmBox(d.addon_amount ? `Delete this deliverable? The $${Number(d.addon_amount).toLocaleString()} add-on charge comes off their bill (or its invoice is voided) unless it's already paid.` : 'Delete this deliverable?')) return;

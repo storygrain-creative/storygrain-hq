@@ -401,3 +401,6 @@ a.day.go:focus-visible{outline:2px solid var(--forest);outline-offset:-2px}
 .loadbox.slow .loadbar i{background:var(--warn)}
 .loadbox .btn{margin-top:12px}
 @media (prefers-reduced-motion:reduce){.loadbar i{animation:none;width:100%;opacity:.5}}
+
+/* Approved add-on: what it costs and how it's billed */
+.reqbill{margin-top:8px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;font-size:14px;font-weight:600;color:var(--forest)}

@@ -359,6 +359,32 @@ async function billingManage(who: any, b: any) {
     }
     return { ok: true, item_id: item.id, message: "Added. It'll be on their next monthly invoice." };
   }
+  if (b.op === "addon_change") {
+    // Fix an add-on's amount after it was approved. A charge still waiting for next month's invoice is edited in
+    // place. An invoice that was already sent (and not paid) is voided and a new one goes out for the right amount.
+    const amount = Math.round(Number(b.amount) * 100), desc = clean(b.description, 200) || "Add-on";
+    if (!(amount > 0)) throw new Oops("Add the new amount.");
+    const dollars = "$" + (amount / 100).toLocaleString("en-US");
+    if (b.invoice_id) {
+      const inv = await stripe("GET", `invoices/${clean(b.invoice_id, 100)}`);
+      if (inv.customer !== plan.stripe_customer_id) throw new Oops("That invoice isn't theirs.", 403);
+      if (inv.status === "paid") throw new Oops("That invoice is already paid. Refund the difference in Stripe, or bill a new add-on for the rest.");
+      if (inv.status === "open") await stripe("POST", `invoices/${inv.id}/void`, {});
+      const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
+      const fresh = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
+      await stripe("POST", `invoices/${fresh.id}/finalize`, {});
+      await stripe("POST", `invoices/${fresh.id}/send`, {}).catch(() => null);
+      return { ok: true, item_id: item.id, invoice_id: fresh.id, message: `Old invoice voided. A new ${dollars} invoice is in their portal.` };
+    }
+    if (b.item_id) {
+      const it = await stripe("GET", `invoiceitems/${clean(b.item_id, 100)}`).catch(() => null);
+      if (!it || it.customer !== plan.stripe_customer_id) throw new Oops("Couldn't find that charge in Stripe.");
+      if (it.invoice) throw new Oops("That charge is already on a sent invoice. Adjust it in Stripe.");
+      await stripe("POST", `invoiceitems/${it.id}`, { amount, description: desc });
+      return { ok: true, item_id: it.id, invoice_id: null, message: `Updated. Their next monthly invoice shows ${dollars}.` };
+    }
+    throw new Oops("There's no charge on this add-on to change.");
+  }
   if (b.op === "addon_undo") {
     // Take back an add-on charge: delete it if it hasn't been invoiced yet, or void its unpaid invoice.
     if (b.invoice_id) {
@@ -596,7 +622,7 @@ async function dashboard(who: any) {
     planQ,
     admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_id,drive_folder_url,client_updated_at,addon_amount,addon_invoice_id").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
-    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id,replied_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
+    admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id,replied_at,billed_amount,stripe_invoice_id").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at,folder").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);

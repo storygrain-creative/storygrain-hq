@@ -206,7 +206,7 @@ const addonAct = (d) => {
   const inv = addonInv(d);
   if (inv?.pay_url) return `<button class="btn sm" data-pay="${inv.id}">Pay ${money(inv.amount_due)}</button>`;
   if (inv?.status === 'paid') return `<span class="pill sage">Paid</span>`;
-  return d.addon.invoice ? '' : `<span class="pill">On your next invoice</span>`;
+  return d.addon.invoice ? '' : `<span class="pill">On your next monthly bill</span>`;
 };
 // A row title with an optional "Updated" tag on its own line above it, so tag, title and details share one left edge.
 const withNew = (isNew, label, titleHtml) => isNew ? `<b class="hasnew"><span class="new">${label}</span><em class="tt">${titleHtml}</em></b>` : `<b>${titleHtml}</b>`;
@@ -737,6 +737,15 @@ function requestSheet(kind = 'Question') {
     };
   });
 }
+// On an approved add-on, say plainly what it costs and how it's billed.
+function reqBill(r) {
+  if (r.status !== 'Done' || !(Number(r.billed_amount) > 0)) return '';
+  const amt = money(Number(r.billed_amount)), inv = r.stripe_invoice_id ? (data.billing?.invoices || []).find((i) => i.id === r.stripe_invoice_id) : null;
+  const line = !r.stripe_invoice_id ? `${amt} add-on. It's added to your next monthly bill.`
+    : inv?.status === 'paid' ? `${amt} add-on. Paid, thank you.`
+    : inv?.pay_url ? `${amt} add-on. We sent an invoice for it.` : `${amt} add-on, billed separately.`;
+  return `<div class="reqbill"><span>${line}</span>${inv?.pay_url ? `<button class="btn sm" data-pay="${inv.id}">Pay ${money(inv.amount_due)}</button>` : ''}</div>`;
+}
 function requests() {
   const v = $('#v');
   v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons, plan changes and video or photo changes. Everything you've sent us, and our replies, lives here.</p></div>
@@ -744,11 +753,12 @@ function requests() {
   <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t">${withNew(r.is_new, 'New reply', esc(r.subject))}
       <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : r.kind === 'Other' ? 'Question' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
-      ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
+      ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}${reqBill(r)}</div>
       ${r.status === 'Open' ? `<div style="margin-top:8px"><button class="lk" data-cancel="${r.id}" style="background:none;border:0;padding:0;cursor:pointer;font-size:13.5px;color:var(--muted);text-decoration:underline">Cancel this request</button></div>` : ''}</div>
       <span class="pill ${r.status === 'Open' ? 'warn' : r.status === 'Done' ? 'sage' : ''}">${r.status === 'Open' ? 'Waiting on us' : r.status === 'Done' ? (r.kind === 'Add-on' ? 'Approved' : 'Answered') : esc(r.status)}</span></div>`).join('')}</div>`
     : `<p class="empty">No requests yet. Ask us anything, anytime.</p>`}</div>
   <p class="hint" style="margin-top:14px">Prefer email? <a href="mailto:${data.contact.email}">${data.contact.email}</a> works too.</p>`;
+  bindPay(v);
   $$('[data-cancel]', v).forEach((b) => b.onclick = async () => { if (viewOnly()) return; if (!confirm('Cancel this request?')) return; try { const r = await api('cancel_request', { id: b.dataset.cancel }); toast(r.message); await load(false); requests(); } catch (e) { toast(e.message); } });
   $('#nq').onclick = () => requestSheet('Question');
   $('#na').onclick = () => requestSheet('Add-on');
