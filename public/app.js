@@ -557,6 +557,11 @@ function logTouch(deal, onDone) {
   });
 }
 function confirmBox(msg) { return window.confirm(msg); }
+// Cmd/Ctrl + Enter sends from any text box (notes, replies, deliverable details) by submitting its form.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !e.target.matches?.('textarea, input')) return;
+  const f = e.target.closest('form'); if (f) { e.preventDefault(); f.requestSubmit(); }
+});
 
 // Deleting is for good (the nightly backup keeps 30 days). Mileage and meeting records stay for taxes and history.
 function dangerModal(title, lines, keep, onYes) {

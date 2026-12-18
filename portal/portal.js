@@ -52,6 +52,13 @@ async function api(action, body = {}) {
   return j;
 }
 
+// Cmd/Ctrl + Enter sends from any text box: submits its form, or presses the window's main button.
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !e.target.matches?.('textarea, input')) return;
+  const f = e.target.closest('form'), btn = e.target.closest('.sheet, .modal, .card')?.querySelector('[data-submit]');
+  if (f) { e.preventDefault(); f.requestSubmit(); } else if (btn) { e.preventDefault(); btn.click(); }
+});
+
 /* ---------- sign in ---------- */
 function renderLogin(msg = '') {
   document.title = 'Sign in · Storygrain';
@@ -355,6 +362,14 @@ async function mediaView() {
   if (tab !== 'media') return;
   drawMedia();
 }
+// The library is grouped by month (newest first), matching the calendar. Albums carry the month they go live.
+const mediaOpen = new Set();
+const monthName = (m) => /^\d{4}-\d{2}$/.test(m) ? new Date(m + '-15T12:00:00Z').toLocaleDateString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' }) : 'Other';
+function byMonth(secs) {
+  const groups = new Map();
+  secs.forEach((sec) => sec.albums.forEach((a) => { const m = a.month || ''; if (!groups.has(m)) groups.set(m, []); groups.get(m).push({ a, sec }); }));
+  return [...groups.entries()].sort((x, y) => y[0].localeCompare(x[0]));
+}
 function drawMedia() {
   const v = $('#v'), secs = mediaData.sections || [];
   if (!secs.length) {
@@ -370,15 +385,26 @@ function drawMedia() {
   <div class="hello" style="display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap"><div style="flex:1;min-width:220px"><h1>Your media</h1><p>Everything we've made for you, plus what you've sent us. Tap anything to view or download it.</p></div>
     <button class="btn ghost sm" id="mrf">Refresh</button></div>
   <div class="months">${[['all', 'All', secs.reduce((n, x) => n + count(x), 0)], ...secs.map((x) => [x.key, x.name, count(x)])].map(([k, l, n]) => `<button data-f="${esc(k)}" class="${mediaFilter === k ? 'on' : ''}">${esc(l)} <span class="mcount">${n}</span></button>`).join('')}</div>
-  ${shown.map((sec) => sec.albums.map((a) => `<section class="card album" data-album="${esc(a.id)}">
-    <h2><span>${esc(a.name)}</span><span class="mono">${mediaFilter === 'all' ? esc(sec.name) + ' · ' : ''}${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
+  ${byMonth(shown).map(([m, list], mi) => { const open = mediaOpen.has(m) || (!mediaOpen.size && mi < 2) || list.some(({ a }) => a.id === mediaFocus); return `<div class="mmonth${open ? '' : ' shut'}" data-mm="${m}">
+    <button class="mmh" data-mt="${m}" aria-expanded="${open}"><span>${esc(monthName(m))}</span><span class="mono">${list.reduce((n, { a }) => n + a.files.length, 0)} files · ${open ? 'Hide' : 'Show'}</span></button>
+    ${list.map(({ a, sec }) => `<section class="card album" data-album="${esc(a.id)}">
+    <h2><span>${esc(a.name)}</span><span class="mono">${esc(sec.name)} · ${a.files.length} ${a.files.length === 1 ? 'file' : 'files'}</span></h2>
     <button class="linkbtn selall" data-all="${a.id}"></button>
     <div class="mgrid">${a.files.map((f, i) => tile(f, a.id, i)).join('')}</div>
     ${a.files.length > ALBUM_SHOW ? `<button class="linkbtn" data-more="${a.id}">Show all ${a.files.length}</button>` : ''}
-  </section>`).join('')).join('')}
+  </section>`).join('')}</div>`; }).join('')}
   <div class="pickbar hide" id="pickbar" role="region" aria-label="Selected files"><span id="pk-n"></span><button class="linkbtn" id="pk-clear">Clear</button><button class="btn sm" id="pk-go">Download</button></div>
   <p class="hint" style="text-align:center;margin:18px 0 90px">Prefer Google Drive? <a href="${esc(mediaData.folder_url)}" target="_blank" rel="noopener">Open the whole folder there</a>.</p>`;
   $$('[data-f]', v).forEach((b) => b.onclick = () => { mediaFilter = b.dataset.f; drawMedia(); });
+  // Months open and close; the newest two start open so the latest work is right there.
+  $$('[data-mt]', v).forEach((b) => b.onclick = () => {
+    const box = b.closest('.mmonth'), opening = box.classList.contains('shut');
+    if (!mediaOpen.size) $$('.mmonth:not(.shut)', v).forEach((x) => mediaOpen.add(x.dataset.mm));
+    opening ? mediaOpen.add(box.dataset.mm) : mediaOpen.delete(box.dataset.mm);
+    if (!mediaOpen.size) mediaOpen.add('none');
+    box.classList.toggle('shut', !opening); b.setAttribute('aria-expanded', opening);
+    b.querySelector('.mono').textContent = b.querySelector('.mono').textContent.replace(/(Hide|Show)$/, opening ? 'Hide' : 'Show');
+  });
   $('#mrf', v).onclick = () => { mediaData = null; mediaFocus = null; picked.clear(); saveReady = null; mediaView(); };
   $$('[data-more]', v).forEach((b) => b.onclick = () => {
     const tiles = $$('.mtile', b.closest('.album')), open = b.dataset.open === '1';
@@ -545,7 +571,7 @@ function reviewSheet(w) {
     <div id="chg" class="hide"><label for="fb">What would you like changed?</label><textarea id="fb" placeholder="Be as specific as you can. Timestamps help for videos."></textarea></div>
     <div class="err" id="rerr"></div>
     <div class="act" id="a1"><button class="btn ghost" id="ch">Request changes</button><button class="btn" id="ap">Approve</button></div>
-    <div class="act hide" id="a2"><button class="btn ghost" id="bk">Back</button><button class="btn" id="snd">Send changes</button></div>`, (bg) => {
+    <div class="act hide" id="a2"><button class="btn ghost" id="bk">Back</button><button class="btn" id="snd" data-submit>Send changes</button></div>`, (bg) => {
     const done = async (decision) => {
       if (viewOnly()) return;
       const btns = $$('button', bg); btns.forEach((b) => b.disabled = true);
@@ -756,7 +782,7 @@ function account() {
         ${bl?.set_up && bl.invoices?.length ? `<div class="list" style="margin-top:12px">${bl.invoices.map((i) => `<div class="li"><div class="t"><b>${money(i.total)}${i.period ? ` · ${monthName(i.period)}` : ''}</b><span>${i.number ? esc(i.number) + ' · ' : ''}${i.status === 'paid' ? 'Paid' : i.status === 'open' ? (i.due ? 'Due ' + fmtDate(i.due) : 'Due') : esc(i.status)}</span></div>
           ${i.pay_url ? `<button class="btn sm" data-pay="${i.id}">Pay</button>` : `<a class="lk" href="${esc(i.view_url)}" target="_blank" rel="noopener">Receipt</a>`}</div>`).join('')}</div>` : ''}
         ${bl?.set_up ? `<p class="hint" style="margin-top:12px">${bl.autopay ? `<b>Autopay is on</b> with your ${esc(bl.autopay)}. We charge it automatically each month and the receipt shows up here.` : `Pay your first invoice by card or bank transfer. Whatever you use is saved, and every month after that pays automatically.`}</p>
-          <button class="btn ghost sm" style="margin-top:10px" id="pm">${bl.autopay ? 'Change payment method' : 'Update payment method'}</button>` : `<p class="hint" style="margin-top:14px">Invoices and online payment will show up here once billing starts.</p>`}
+          <button class="btn ghost sm" style="margin-top:10px" id="pm">${bl.autopay ? 'Change payment method' : 'Add a payment method'}</button>` : `<p class="hint" style="margin-top:14px">Invoices and online payment will show up here once billing starts.</p>`}
         ${bl?.error ? `<p class="hint">We couldn't load your invoices just now. Try again in a minute.</p>` : ''}
         <p class="hint" style="margin-top:12px">Ad spend isn't billed by us. If we run ads for you, Meta bills you directly.</p>` : `<p class="empty">Nothing to show yet.</p>`}</div>
       <div class="card"><h2>Signed in</h2><p style="margin:0 0 14px">${esc(data.viewer.email)}</p>

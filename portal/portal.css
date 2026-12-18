@@ -338,3 +338,11 @@ a.date:hover .dn{color:var(--forest)}
 .vsw button.on{background:var(--card);color:var(--forest);box-shadow:0 1px 3px rgba(28,31,29,.12)}
 .vsw button:focus-visible{outline:2px solid var(--forest);outline-offset:1px}
 @media(max-width:640px){.cact{width:100%;justify-content:space-between}}
+
+/* media library months */
+.mmonth{margin-bottom:6px}
+.mmh{all:unset;cursor:pointer;display:flex;justify-content:space-between;align-items:baseline;width:100%;box-sizing:border-box;padding:16px 2px 10px;font-size:19px;font-weight:700;color:var(--ink);border-bottom:1px solid var(--line);margin-bottom:12px}
+.mmh .mono{font-size:12px;color:var(--muted);font-weight:500}
+.mmh:hover .mono,.mmh:focus-visible .mono{color:var(--forest)}
+.mmh:focus-visible{outline:2px solid var(--forest);outline-offset:2px;border-radius:6px}
+.mmonth.shut .album{display:none}

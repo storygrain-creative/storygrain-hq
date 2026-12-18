@@ -80,7 +80,9 @@ function loginEmail(name: string, link: string) {
   return { html, text };
 }
 
-function welcomeEmail(name: string, company: string, link: string, home: string) {
+function welcomeEmail(name: string, company: string, link: string, home: string, due = 0) {
+  // When their first invoice is already waiting, say so and how to pay it.
+  const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. Bank transfer is preferred, and card works too. Whichever you use is saved for autopay, so after this it's automatic.` : "";
   const first = (name || "").split(/\s+/)[0];
   const site = home.replace(/^https:\/\//, "").replace(/\/$/, "");
   const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
@@ -90,10 +92,11 @@ function welcomeEmail(name: string, company: string, link: string, home: string)
 <tr><td style="padding:28px">
 <p style="margin:0 0 14px;font-size:16px">${first ? `Hi ${esc(first)},` : "Hi,"}</p>
 <p style="margin:0 0 14px;font-size:16px;line-height:1.5">Your Storygrain client portal for ${esc(company)} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.</p>
+${pay ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(pay)}</p>` : ""}
 <p style="margin:0 0 22px"><a href="${link}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
 <p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">That button works once and expires in an hour. Any time after that, go to <a href="${home}" style="color:#2D3A33">${site}</a> and enter this email. We'll send you a fresh sign-in link. No password needed.</p>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
+  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
   return { html, text };
 }
 // The team sends a new login its welcome email from HQ.
@@ -107,7 +110,10 @@ async function invite(who: any, b: any) {
   if (ce && !/already|registered|exists/i.test(ce.message)) throw new Error("Account: " + ce.message);
   const { data: link, error } = await admin.auth.admin.generateLink({ type: "magiclink", email: cu.email, options: { redirectTo: redirect } });
   if (error || !link?.properties?.action_link) throw new Error("Link: " + (error?.message || "no link"));
-  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0]);
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  const open = plan?.stripe_customer_id ? await stripe("GET", "invoices", { customer: plan.stripe_customer_id, status: "open", limit: "5" }).catch(() => null) : null;
+  const due = (open?.data || []).reduce((n: number, i: any) => n + i.amount_remaining / 100, 0);
+  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0], due);
   await sendMail(cu.email, "Welcome to your Storygrain client portal", mail.html, mail.text);
   await admin.from("client_users").update({ invited_at: new Date().toISOString() }).eq("id", cu.id);
   return { ok: true, message: `Welcome email sent to ${cu.email}` };
@@ -423,17 +429,20 @@ async function media(who: any) {
   const lvl3 = albumFolders.length ? await children(albumFolders.map((f) => f.id)) : [];
   const inside = (id: string, list: any[]) => list.filter((f) => f.parents?.includes(id) && f.mimeType !== FOLDER_MIME).map(file);
   const ORDER = ["Videos", "Photos", "Graphics", "Other", "Uploads"];
+  // Each piece's album belongs to the month it went (or goes) live, so the library lines up with the calendar.
+  const { data: dl } = await admin.from("deliverables").select("drive_folder_id,post_date,due").eq("company_id", who.companyId).not("drive_folder_id", "is", null);
+  const monthOf = new Map((dl || []).map((d: any) => [d.drive_folder_id, String(d.post_date || d.due || "").slice(0, 7)]));
   const sections = sectionFolders.map((sf) => {
-    const albums = albumFolders.filter((a) => a.parents?.includes(sf.id)).map((a) => ({ id: a.id, name: a.name, files: inside(a.id, lvl3) }));
+    const albums = albumFolders.filter((a) => a.parents?.includes(sf.id)).map((a) => ({ id: a.id, name: a.name, month: monthOf.get(a.id) || "", files: inside(a.id, lvl3) }));
     const loose = inside(sf.id, lvl2);
-    if (loose.length) albums.push({ id: sf.id, name: sf.name === "Uploads" ? "Other uploads" : "More " + sf.name.toLowerCase(), files: loose });
+    if (loose.length) albums.push({ id: sf.id, name: sf.name === "Uploads" ? "Other uploads" : "More " + sf.name.toLowerCase(), month: "", files: loose });
     const kept = albums.filter((a) => a.files.length);
-    kept.forEach((a: any) => a.modified = a.files[0].modified);
+    kept.forEach((a: any) => { a.modified = a.files[0].modified; a.month ||= String(a.modified).slice(0, 7); });
     kept.sort((a: any, b: any) => b.modified.localeCompare(a.modified));
     return { name: sf.name === "Uploads" ? "Your uploads" : sf.name, key: sf.name, albums: kept };
   }).filter((x) => x.albums.length).sort((a, b) => (ORDER.indexOf(a.key) + 99) % 99 - (ORDER.indexOf(b.key) + 99) % 99);
   const loose = top.filter((f) => f.mimeType !== FOLDER_MIME).map(file);
-  if (loose.length) sections.push({ name: "Other", key: "Loose", albums: [{ id: co.drive_folder_id, name: "Other files", files: loose, modified: loose[0].modified }] } as any);
+  if (loose.length) sections.push({ name: "Other", key: "Loose", albums: [{ id: co.drive_folder_id, name: "Other files", files: loose, modified: loose[0].modified, month: String(loose[0].modified).slice(0, 7) }] } as any);
   return { sections, folder_url: url };
 }
 
@@ -637,11 +646,14 @@ async function addTask(title: string, companyId: string, dueInDays = 1) {
   return data?.id as string | undefined;
 }
 
-// Heads-up to hello@ when a real client asks for something (test clients stay quiet).
-async function alertTeam(companyId: string, subject: string, lines: string[]) {
+// Heads-up to hello@ for everything a client does in the portal, so nothing waits on someone opening HQ.
+// Test clients still send (marked "Test:") so the flow can be checked; the team clicking around in View as client doesn't.
+async function alertTeam(who: any, subject: string, lines: string[]) {
+  const companyId = who.companyId;
+  if (who.team) return;
   try {
     const { data: plan } = await admin.from("client_plans").select("is_test").eq("company_id", companyId).maybeSingle();
-    if (plan?.is_test) return;
+    if (plan?.is_test) subject = `Test: ${subject}`;
     const link = `https://hq.storygrain.co/#/companies/${companyId}`;
     const text = [...lines, "", `Reply in HQ: ${link}`].join("\n");
     const html = `<div style="font-family:-apple-system,Segoe UI,Helvetica,Arial,sans-serif;font-size:15px;line-height:1.5;color:#1E2420">${lines.map((l) => `<p style="margin:0 0 10px;white-space:pre-wrap">${esc(l)}</p>`).join("")}<p><a href="${link}" style="color:#2D3A33;font-weight:600">Reply in HQ</a></p></div>`;
@@ -658,6 +670,8 @@ async function review(who: any, b: any) {
   const now = new Date().toISOString();
   if (decision === "approve") {
     await admin.from("deliverables").update({ stage: "Approved", client_decision: "Approved", client_reviewed_at: now }).eq("id", d.id);
+    const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
+    await alertTeam(who, `${co?.name} approved: ${d.title}`, [`${who.name || who.email} approved "${d.title}". It's ready to post.`]);
     return { ok: true, message: "Approved. Thanks!" };
   }
   const feedback = clean(b.feedback, 3000);
@@ -668,7 +682,7 @@ async function review(who: any, b: any) {
   const taskId = await addTask(`Changes requested: ${d.title}`, who.companyId, 2);
   await admin.from("client_requests").insert({ company_id: who.companyId, kind: "Revision", deliverable_id: d.id, subject: `Changes to ${d.title}`, body: feedback, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
-  await alertTeam(who.companyId, `${co?.name} asked for changes: ${d.title}`, [`${who.name || who.email} asked for changes to "${d.title}":`, feedback]);
+  await alertTeam(who, `${co?.name} asked for changes: ${d.title}`, [`${who.name || who.email} asked for changes to "${d.title}":`, feedback]);
   return { ok: true, message: "Got it. We'll make the changes and send it back for review." };
 }
 
@@ -681,16 +695,17 @@ async function request(who: any, b: any) {
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
   const taskId = await addTask(`${kind === "Add-on" ? "Add-on request" : "Client " + kind.toLowerCase()} from ${co?.name}: ${title}`, who.companyId, 1);
   await admin.from("client_requests").insert({ company_id: who.companyId, kind, addon, subject: title, body: body || null, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
-  await alertTeam(who.companyId, `${kind === "Add-on" ? "Add-on request" : kind} from ${co?.name}: ${title}`, [`${who.name || who.email} (${who.email}) sent a ${kind.toLowerCase()}${addon ? ` for ${addon}` : ""}:`, title, ...(body ? [body] : [])]);
+  await alertTeam(who, `${kind === "Add-on" ? "Add-on request" : kind} from ${co?.name}: ${title}`, [`${who.name || who.email} (${who.email}) sent a ${kind.toLowerCase()}${addon ? ` for ${addon}` : ""}:`, title, ...(body ? [body] : [])]);
   return { ok: true, message: "Sent. We'll get back to you within one business day." };
 }
 
 async function cancelRequest(who: any, b: any) {
-  const { data: r } = await admin.from("client_requests").select("id,company_id,status,task_id,subject").eq("id", b.id).maybeSingle();
+  const { data: r } = await admin.from("client_requests").select("id,company_id,status,task_id,subject,companies(name)").eq("id", b.id).maybeSingle();
   if (!r || r.company_id !== who.companyId) throw new Oops("That request wasn't found.", 404);
   if (r.status !== "Open") throw new Oops("We've already answered this one. Send a new request if something changed.");
   await admin.from("client_requests").update({ status: "Canceled", done_at: new Date().toISOString() }).eq("id", r.id);
   if (r.task_id) await admin.from("tasks").update({ done: true }).eq("id", r.task_id);
+  await alertTeam(who, `${(r as any).companies?.name} canceled a request: ${r.subject}`, [`${who.name || who.email} canceled their request "${r.subject}". Nothing to do.`]);
   return { ok: true, message: "Request canceled." };
 }
 
@@ -726,7 +741,11 @@ async function uploadDone(who: any, b: any) {
   await admin.from("client_files").insert({ company_id: who.companyId, drive_file_id: f.id, drive_url: f.webViewLink, folder: kind, name: f.name, size: Number(f.size) || null, mime: f.mimeType, uploaded_by: who.name || who.email });
   const since = new Date(Date.now() - 3600e3).toISOString();
   const { data: recent } = await admin.from("tasks").select("id").eq("company_id", who.companyId).eq("done", false).like("title", "New files from%").gte("created_at", since).limit(1);
-  if (!recent?.length) await addTask(`New files from ${co?.name} in the portal (Drive: Clients / ${co?.name} / Uploads)`, who.companyId, 1);
+  // One task and one email per hour of uploading, not one per file.
+  if (!recent?.length) {
+    await addTask(`New files from ${co?.name} in the portal (Drive: Clients / ${co?.name} / Uploads)`, who.companyId, 1);
+    await alertTeam(who, `New files from ${co?.name}`, [`${who.name || who.email} is uploading files in the portal. First one: ${f.name} (${kind}).`, `They're in Drive: Clients / ${co?.name} / Uploads.`]);
+  }
   return { ok: true, folder: kind };
 }
 
