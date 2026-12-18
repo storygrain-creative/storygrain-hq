@@ -620,6 +620,7 @@ function content() {
 
 /* ---------- requests ---------- */
 // The three packages, for the plan-change picker. Prices and what's included match storygrain.co/packages.
+const addDay = (ymd) => { const d = new Date(ymd + 'T12:00:00Z'); d.setUTCDate(d.getUTCDate() + 1); return d.toISOString().slice(0, 10); };
 const PLANS = [
   ['Starter', 2000, 'You post it', '6 short-form videos, 15 edited photos, a 2-hour monthly shoot. Delivered ready to post, with captions.'],
   ['Standard', 3500, 'We post it for you', '10 short-form videos, 30 edited photos, a 4-hour monthly shoot, a monthly content calendar, and we publish to Instagram and Facebook.'],
@@ -638,12 +639,19 @@ function requestSheet(kind = 'Question') {
       ${cur ? `<div class="curplan"><span class="mono muted">Your plan now</span><b>${esc(cur)}</b><span class="muted">${money(data.plan.monthly_price)}/month</span></div>` : ''}
       <label>Switch to</label><div class="plans" role="radiogroup">${others.map(([n, price, tag, what], i) => `<button type="button" role="radio" class="planopt${i === 0 ? ' on' : ''}" data-plan="${n}" aria-checked="${i === 0}">
         <span class="pt"><b>${n}</b><span>${money(price)}/month</span></span><span class="ptag">${tag}</span><span class="pwhat">${what}</span></button>`).join('')}</div>
-      <p class="hint">Changes start with your next monthly bill. We'll confirm before anything changes.</p></div>
+      <p class="hint" id="plan-when"></p></div>
     <div class="rq" data-for="Question"><label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="A few words"></div>
     <label for="body" id="body-l">Details</label><textarea id="body"></textarea>
     <div class="err" id="qerr"></div>
     <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send" data-submit>Send</button></div></form>`, (bg) => {
     let plan = others[0]?.[0] || null;
+    // Moving to a smaller package waits until the minimum term is over (agreement, section 6).
+    const rank = (n) => ['Starter', 'Standard', 'Full'].indexOf(n);
+    const ag = data.agreement, minAfter = ag?.in_minimum && ag.min_months > 1 ? fmtLong(addDay(ag.min_end)) : null;
+    const when = () => { $('#plan-when', bg).textContent = minAfter && cur && rank(plan) < rank(cur)
+      ? `Moving to a smaller plan starts after your minimum term, on ${minAfter}. We'll confirm before anything changes.`
+      : "Changes start with your next monthly bill. We'll confirm before anything changes."; };
+    when();
     const show = () => {
       $$('[data-k]', bg).forEach((x) => x.classList.toggle('on', x.dataset.k === k));
       $$('.rq', bg).forEach((x) => x.classList.toggle('hide', x.dataset.for !== k));
@@ -653,7 +661,7 @@ function requestSheet(kind = 'Question') {
     };
     show();
     $$('[data-k]', bg).forEach((b) => b.onclick = () => { k = b.dataset.k; show(); });
-    $$('[data-plan]', bg).forEach((b) => b.onclick = () => { plan = b.dataset.plan; $$('[data-plan]', bg).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
+    $$('[data-plan]', bg).forEach((b) => b.onclick = () => { plan = b.dataset.plan; $$('[data-plan]', bg).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); when(); });
     $('#cx', bg).onclick = () => bg.remove();
     $('#rf', bg).onsubmit = async (e) => {
       e.preventDefault(); if (viewOnly()) return;

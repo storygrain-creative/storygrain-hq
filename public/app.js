@@ -428,15 +428,33 @@ async function planChangeRequest(r, onDone) {
   const [plan] = await q(sb.from('client_plans').select('*').eq('company_id', r.company_id));
   const d = PLAN_DEFAULTS[to], from = plan?.package || 'their current plan';
   const money = (n) => '$' + Number(n || 0).toLocaleString();
+  // A smaller package during the minimum term waits until the minimum is over (agreement, section 6): approve now, switch then.
+  const rank = (n) => ['Starter', 'Standard', 'Full'].indexOf(n);
+  let later = null;
+  if (plan?.start_date && (plan.min_months || 3) > 1 && rank(to) < rank(plan.package)) {
+    const e = new Date(plan.start_date + 'T12:00:00Z'); e.setUTCMonth(e.getUTCMonth() + (plan.min_months || 3));
+    const eff = e.toISOString().slice(0, 10), today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
+    if (today < eff) later = eff;
+  }
+  const laterTxt = later ? fmtDateLong(later) : '';
   modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">Plan change · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
     <dl class="kv" style="margin:14px 0"><dt>Now</dt><dd>${esc(from)}${plan ? ` · ${money(plan.monthly_price)}/month` : ''}</dd><dt>New</dt><dd><b>${esc(to)} · ${money(d.monthly_price)}/month</b></dd>
-      <dt>When</dt><dd>Their next monthly bill. No partial charges.</dd>${plan?.stripe_subscription_id ? '' : '<dt>Billing</dt><dd class="muted">Not started yet, so only HQ changes. Their first invoice will use the new price.</dd>'}</dl>
-    <form id="pcf"><label>Reply (they see it under their request in the portal)</label><textarea id="pc-r" style="min-height:90px">You're all set. You're moving to ${esc(to)} (${money(d.monthly_price)}/month) starting with your next monthly bill.</textarea>
-    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button type="button" class="btn ghost" id="pc-no">Reply without changing</button><button class="btn">Approve and switch</button></div></form>`, (s) => {
+      <dt>When</dt><dd>${later ? `<b>${laterTxt}</b>, when their minimum term ends. Moving to a smaller package waits until then. You'll get a task that day to make the switch.` : 'Their next monthly bill. No partial charges.'}</dd>${plan?.stripe_subscription_id ? '' : '<dt>Billing</dt><dd class="muted">Not started yet, so only HQ changes. Their first invoice will use the new price.</dd>'}</dl>
+    <form id="pcf"><label>Reply (they see it under their request in the portal)</label><textarea id="pc-r" style="min-height:90px">${later ? `Approved. You'll move to ${esc(to)} (${money(d.monthly_price)}/month) on ${laterTxt}, when your minimum term ends. Until then you stay on ${esc(from)}.` : `You're all set. You're moving to ${esc(to)} (${money(d.monthly_price)}/month) starting with your next monthly bill.`}</textarea>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button type="button" class="btn ghost" id="pc-no">Reply without changing</button><button class="btn">${later ? `Approve for ${esc(laterTxt)}` : 'Approve and switch'}</button></div></form>`, (s) => {
     $('#cx', s).onclick = () => s.remove();
     $('#pc-no', s).onclick = () => { s.remove(); replyRequest(r, onDone, true, true); };
     $('#pcf', s).onsubmit = async (e) => { e.preventDefault();
-      const btn = $('#pcf button:not([type])', s); btn.disabled = true; btn.textContent = 'Switching…';
+      const btn = $('#pcf button:not([type])', s); btn.disabled = true; btn.textContent = 'Saving…';
+      if (later) {
+        try {
+          await q(sb.from('tasks').insert({ title: `Move this client to ${to} today (approved plan change, their minimum term is over). Edit plan, then say yes to updating Stripe`, due: later, assignee: 'Both', company_id: r.company_id, created_by: me() }));
+          await q(sb.from('client_requests').update({ reply: $('#pc-r', s).value.trim(), status: 'Done', done_at: new Date().toISOString() }).eq('id', r.id));
+          if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+          s.remove(); toast(`Approved. There's a task on ${laterTxt} to make the switch.`); onDone?.();
+        } catch (err) { btn.disabled = false; btn.textContent = `Approve for ${laterTxt}`; toast(err.message); }
+        return;
+      }
       try {
         await q(sb.from('client_plans').update({ package: to, monthly_price: d.monthly_price, shoot_hours: d.shoot_hours, videos_included: d.videos_included, photos_included: d.photos_included, updated_at: new Date().toISOString(), updated_by: me() }).eq('company_id', r.company_id));
         await q(sb.from('deals').update({ package: to, value: d.monthly_price }).eq('company_id', r.company_id).in('stage', ['Signed', 'Active Client']));
