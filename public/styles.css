@@ -377,7 +377,7 @@ input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-wi
 
 th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover{color:var(--ink,#111)}th.sortable::after{content:attr(data-arrow)}
 /* Working indicator: a thin sliding bar across the top while the server is busy */
-.busybar{position:fixed;top:0;left:0;right:0;height:3px;z-index:1000;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .2s}
+.busybar{position:fixed;top:env(safe-area-inset-top,0px);left:0;right:0;height:3px;z-index:1000;pointer-events:none;overflow:hidden;opacity:0;transition:opacity .2s}
 .busybar.on{opacity:1}
 .busybar::before{content:"";position:absolute;top:0;bottom:0;left:0;width:35%;background:var(--forest);border-radius:0 3px 3px 0;animation:busy 1.1s var(--ease) infinite}
 @keyframes busy{0%{transform:translateX(-100%)}100%{transform:translateX(300%)}}
@@ -392,3 +392,7 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .uprow.fail .upbar i{background:var(--error);width:100%}
 .upwarn{font-size:12.5px;font-weight:600;color:#7A4E0E;background:#FBF1DF;border-radius:8px;padding:7px 10px;margin-bottom:8px}
 .uprow.done .upbar i{background:var(--sage)}
+
+.working{animation:working 1s ease-in-out infinite;cursor:progress}
+@keyframes working{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){.working{animation:none;opacity:.6}}

@@ -5,12 +5,19 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 
 const SUPABASE_URL = 'https://trbophwlffilglnqtgua.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_BeLgodyWrh4aXjo_xsCxeQ_nqPe-ZzO'; // publishable: safe in the browser
-// A thin bar across the top while the server is working, so a slow click never looks frozen.
-// It wraps fetch before the Supabase client is made, so every server call counts. Waits 250ms so quick calls don't flash it.
+// While the server works: a thin bar slides across the top (below a phone's status bar), and the button
+// that started it pulses. It waits 120ms so instant calls don't flash, and stays up at least 500ms so it's seen.
 const busy = (() => {
-  let n = 0, t; const el = document.createElement('div'); el.className = 'busybar'; el.setAttribute('aria-hidden', 'true');
+  let n = 0, t, shownAt = 0, btn = null, clickAt = 0; const el = document.createElement('div'); el.className = 'busybar'; el.setAttribute('aria-hidden', 'true');
   const add = () => document.body.append(el); document.body ? add() : document.addEventListener('DOMContentLoaded', add);
-  return (d) => { n = Math.max(0, n + d); clearTimeout(t); if (n) t = setTimeout(() => el.classList.add('on'), 250); else el.classList.remove('on'); };
+  document.addEventListener('click', (e) => { btn = e.target.closest?.('button, .btn, [data-pay], [data-rev]'); clickAt = Date.now(); }, true);
+  const off = () => { el.classList.remove('on'); document.querySelectorAll('.working').forEach((b) => b.classList.remove('working')); };
+  return (d) => {
+    n = Math.max(0, n + d); clearTimeout(t);
+    if (d > 0 && btn && Date.now() - clickAt < 400 && btn.isConnected) btn.classList.add('working');
+    if (n) t = setTimeout(() => { if (!el.classList.contains('on')) shownAt = Date.now(); el.classList.add('on'); }, 120);
+    else if (el.classList.contains('on')) t = setTimeout(off, Math.max(0, 500 - (Date.now() - shownAt))); else off();
+  };
 })();
 const nativeFetch = window.fetch.bind(window);
 window.fetch = (u, o) => {
