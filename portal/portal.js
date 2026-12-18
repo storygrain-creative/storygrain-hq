@@ -47,7 +47,7 @@ async function api(action, body = {}) {
   if (session) headers.authorization = 'Bearer ' + session.access_token;
   const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action, as: AS || undefined, ...body }) });
   const j = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }));
-  if (r.status === 401) { await sb.auth.signOut(); session = null; renderLogin('Your session ended. Sign in again.'); throw new Error('signed out'); }
+  if (r.status === 401) { clearCache(); await sb.auth.signOut(); session = null; renderLogin('Your session ended. Sign in again.'); throw new Error('signed out'); }
   if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.');
   return j;
 }
@@ -826,13 +826,17 @@ function account() {
   $('#chg') && ($('#chg').onclick = () => requestSheet('Change'));
   $('#pm') && ($('#pm').onclick = () => methodSheet());
   bindPay(v);
-  $('#out').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
+  $('#out').onclick = async () => { clearCache(); await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
 }
 
 /* ---------- boot ---------- */
+// The last dashboard is kept on this device, so the portal opens instantly with it while fresh data loads.
+const cacheKey = () => `sg-cache:${session?.user?.email || ''}:${AS || ''}`;
+const clearCache = () => { try { Object.keys(localStorage).filter((k) => k.startsWith('sg-cache:')).forEach((k) => localStorage.removeItem(k)); } catch {} };
 async function load(render = true) {
   data = await api('dashboard');
   document.title = `${data.company.name} · Storygrain`;
+  try { localStorage.setItem(cacheKey(), JSON.stringify({ at: Date.now(), data })); } catch {}
   if (render) shell();
 }
 async function boot() {
@@ -845,12 +849,23 @@ async function boot() {
   tab = okTab(t) ? t : 'home';
   routeArg = okTab(t) ? arg : '';
   if (!okTab(t)) history.replaceState(null, '', location.pathname + location.search + '#home');
-  app.innerHTML = `<div class="wrap"><div class="skel"></div></div>`;
-  try { await load(); }
+  let cached = null;
+  try { const c = JSON.parse(localStorage.getItem(cacheKey()) || 'null'); if (c && Date.now() - c.at < 7 * 864e5) cached = c.data; } catch {}
+  if (cached) { data = cached; document.title = `${data.company.name} · Storygrain`; shell(); }
+  else app.innerHTML = `<div class="wrap"><div class="skel"></div></div>`;
+  try {
+    if (!cached) await load();
+    else {
+      // Swap in the fresh data quietly. Redraw the page only if nothing is open, so a sheet or preview isn't yanked away.
+      await load(false);
+      if (!document.querySelector('.sheet-bg, .viewer, .scrim')) { const y = window.scrollY; shell(); window.scrollTo(0, y); }
+    }
+  }
   catch (e) {
     if (e.message === 'signed out') return;
+    if (cached && !/access|sign in/i.test(e.message)) return toast("Couldn't refresh. Showing what you saw last.");
     app.innerHTML = `<div class="login"><div class="box"><a class="logo" href="${HOME}">${LOGO}</a><h1>Hmm.</h1><p>${esc(e.message)}</p><button class="btn ghost" style="margin-top:16px" id="so">Sign out</button></div></div>`;
-    $('#so').onclick = async () => { await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
+    $('#so').onclick = async () => { clearCache(); await sb.auth.signOut(); sessionStorage.removeItem('sg-as'); location.href = HOME; };
   }
 }
 boot();
