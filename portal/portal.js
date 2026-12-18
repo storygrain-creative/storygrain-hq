@@ -158,6 +158,8 @@ const addonAct = (d) => {
   if (inv?.status === 'paid') return `<span class="pill sage">Paid</span>`;
   return d.addon.invoice ? '' : `<span class="pill">On your next invoice</span>`;
 };
+// A row title with an optional "Updated" tag: the tag sits beside the title, and a long title wraps under itself, not under the tag.
+const withNew = (isNew, label, titleHtml) => isNew ? `<b class="hasnew"><span class="new">${label}</span><em class="tt">${titleHtml}</em></b>` : `<b>${titleHtml}</b>`;
 const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
 
 /* ---------- home ---------- */
@@ -601,7 +603,7 @@ function content() {
   <div class="months">${months.map((x) => `<button data-m="${x.start}" class="${x.start === month ? 'on' : ''}">${monthName(x.start)}${data.work.some((d) => d.is_new && d.date && d.date >= x.start && d.date <= x.end) ? ' <span class="dot" aria-label="has updates"></span>' : ''}</button>`).join('')}</div>
   <div class="grid g2">
     <div class="card"><h2>${monthName(m.start)}<span class="mono">${m.pieces.delivered} of ${m.pieces.total} done</span></h2>
-      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t"><b>${d.is_new ? '<span class="new">Updated</span>' : ''}${esc(d.title)}${d.qty > 1 ? ` <span class="muted" style="font-weight:500">(${d.qty})</span>` : ''}</b>
+      ${pieces.length ? `<div class="list">${pieces.map((d) => `<div class="li"><div class="t">${withNew(d.is_new, 'Updated', `${esc(d.title)}${d.qty > 1 ? ` <i class="qty">(${d.qty})</i>` : ''}`)}
         <span>${esc(d.kind)} · ${d.post_date ? `<a class="lk" href="#content/calendar/${d.post_date}">${d.stage === 'Posted' ? 'Posted ' : 'Goes live '}${fmtDate(d.post_date)}</a>` : d.due ? 'Due ' + fmtDate(d.due) : ''}${addonTag(d)}</span></div>
         <div class="row" style="gap:8px;justify-content:flex-end">${addonAct(d)}${d.stage === 'Client review' ? `<button class="btn sm" data-rev="${d.id}">Review</button>` : `${(d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? mediaLink(d, 'btn ghost sm') : ''}${d.posted_url ? `<a class="lk" href="${esc(d.posted_url)}" target="_blank" rel="noopener">View post</a>` : (d.folder || d.files_url) && ['Approved', 'Posted'].includes(d.stage) ? '' : pillFor(d)}`}</div></div>`).join('')}</div>`
         : `<p class="empty">Nothing planned for this month yet.</p>`}
@@ -641,7 +643,7 @@ function requests() {
   const v = $('#v');
   v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons, plan changes and video or photo changes. Everything you've sent us, and our replies, lives here.</p></div>
   <div class="row" style="margin-bottom:18px"><button class="btn" id="nq">${icon('ask')}Ask a question</button><button class="btn ghost" id="na">${icon('plus')}Request an add-on</button></div>
-  <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t"><b>${r.is_new ? '<span class="new">New reply</span>' : ''}${esc(r.subject)}</b>
+  <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t">${withNew(r.is_new, 'New reply', esc(r.subject))}
       <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
       ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>

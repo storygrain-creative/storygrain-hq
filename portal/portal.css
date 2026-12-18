@@ -346,3 +346,9 @@ a.date:hover .dn{color:var(--forest)}
 .mmh:hover .mono,.mmh:focus-visible .mono{color:var(--forest)}
 .mmh:focus-visible{outline:2px solid var(--forest);outline-offset:2px;border-radius:6px}
 .mmonth.shut .album{display:none}
+
+/* "Updated" / "New reply" tag beside a title: wrapped title lines stay aligned with the title, not the tag */
+.li .t b.hasnew{display:flex;align-items:baseline;gap:8px}
+.li .t b.hasnew .new{flex:none;margin:0;vertical-align:0}
+.li .t b.hasnew .tt{font-style:normal;min-width:0}
+.li .t .qty{font-style:normal;font-weight:500;color:var(--muted)}
