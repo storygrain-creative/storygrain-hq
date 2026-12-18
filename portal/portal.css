@@ -314,8 +314,12 @@ textarea{min-height:110px;resize:vertical}
 .tth img{width:100%;height:100%;object-fit:cover}
 .tth .ext{font-size:11px}
 .tiphint{margin-top:10px}
-a.date{display:block;text-decoration:none;color:inherit;border-radius:8px}
-a.date:hover .dn{color:var(--forest)}
+a.day.go{color:inherit;text-decoration:none;margin:0 -10px;padding:12px 10px;border-radius:10px;transition:background .15s var(--ease)}
+a.day.go:first-child{padding-top:12px;margin-top:-12px}
+a.day.go:hover{background:var(--tint);border-top-color:transparent}
+a.day.go:hover + .day{border-top-color:transparent}
+a.day.go:hover .dn,a.day.go:hover .ev b{color:var(--forest)}
+a.day.go:focus-visible{outline:2px solid var(--forest);outline-offset:-2px}
 .li .t span a.lk{font-size:inherit}
 .btn.wide{width:100%}
 @media(max-width:640px){
