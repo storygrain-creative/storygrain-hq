@@ -619,22 +619,47 @@ function content() {
 }
 
 /* ---------- requests ---------- */
+// The three packages, for the plan-change picker. Prices and what's included match storygrain.co/packages.
+const PLANS = [
+  ['Starter', 2000, 'You post it', '6 short-form videos, 15 edited photos, a 2-hour monthly shoot. Delivered ready to post, with captions.'],
+  ['Standard', 3500, 'We post it for you', '10 short-form videos, 30 edited photos, a 4-hour monthly shoot, a monthly content calendar, and we publish to Instagram and Facebook.'],
+  ['Full', 6000, 'We run it', 'Everything in Standard plus more video, an 8-hour monthly shoot, Meta ad campaigns and monthly reporting.'],
+];
+// Three kinds of request: a question (subject + details), an add-on (pick one), or a plan change (pick a plan). No subject to type when we already know what it's about.
 function requestSheet(kind = 'Question') {
-  let k = kind;
-  sheet(`<h2>${k === 'Add-on' ? 'Request an add-on' : 'Send us a request'}</h2><p class="muted" style="margin:4px 0 4px">We reply within one business day.</p>
-    <form id="rf"><label>What kind?</label><div class="seg">${['Question', 'Add-on', 'Change', 'Other'].map((x) => `<button type="button" data-k="${x}" class="${x === k ? 'on' : ''}">${x === 'Change' ? 'Plan change' : x}</button>`).join('')}</div>
-    <div id="ao" class="${k === 'Add-on' ? '' : 'hide'}"><label for="addon">Which add-on?</label><select id="addon">${data.addons.map((a) => `<option value="${esc(a.name)}">${esc(a.name)} · ${esc(a.price)}</option>`).join('')}</select>
+  let k = kind === 'Other' ? 'Question' : kind;
+  const cur = data.plan?.package;
+  const others = PLANS.filter(([n]) => n !== cur);
+  sheet(`<h2 id="rq-h"></h2><p class="muted" style="margin:4px 0 4px">We reply within one business day.</p>
+    <form id="rf"><label>What kind?</label><div class="seg seg3">${[['Question', 'Question'], ['Add-on', 'Add-on'], ['Change', 'Plan change']].map(([x, l]) => `<button type="button" data-k="${x}" class="${x === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+    <div id="ao" class="rq" data-for="Add-on"><label for="addon">Which add-on?</label><select id="addon">${data.addons.map((a) => `<option value="${esc(a.name)}">${esc(a.name)} · ${esc(a.price)}</option>`).join('')}</select>
       <p class="hint">Add-on prices are partner rates. We'll confirm the details before anything's added to your bill.</p></div>
-    <label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="${k === 'Add-on' ? 'Optional' : 'A few words'}">
-    <label for="body">Details</label><textarea id="body" placeholder="Anything that helps us get it right."></textarea>
+    <div class="rq" data-for="Change">
+      ${cur ? `<div class="curplan"><span class="mono muted">Your plan now</span><b>${esc(cur)}</b><span class="muted">${money(data.plan.monthly_price)}/month</span></div>` : ''}
+      <label>Switch to</label><div class="plans" role="radiogroup">${others.map(([n, price, tag, what], i) => `<button type="button" role="radio" class="planopt${i === 0 ? ' on' : ''}" data-plan="${n}" aria-checked="${i === 0}">
+        <span class="pt"><b>${n}</b><span>${money(price)}/month</span></span><span class="ptag">${tag}</span><span class="pwhat">${what}</span></button>`).join('')}</div>
+      <p class="hint">Changes start with your next monthly bill. We'll confirm before anything changes.</p></div>
+    <div class="rq" data-for="Question"><label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="A few words"></div>
+    <label for="body" id="body-l">Details</label><textarea id="body"></textarea>
     <div class="err" id="qerr"></div>
-    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send">Send</button></div></form>`, (bg) => {
-    $$('[data-k]', bg).forEach((b) => b.onclick = () => { k = b.dataset.k; $$('[data-k]', bg).forEach((x) => x.classList.toggle('on', x === b)); $('#ao', bg).classList.toggle('hide', k !== 'Add-on'); $('#subj', bg).placeholder = k === 'Add-on' ? 'Optional' : 'A few words'; });
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send" data-submit>Send</button></div></form>`, (bg) => {
+    let plan = others[0]?.[0] || null;
+    const show = () => {
+      $$('[data-k]', bg).forEach((x) => x.classList.toggle('on', x.dataset.k === k));
+      $$('.rq', bg).forEach((x) => x.classList.toggle('hide', x.dataset.for !== k));
+      $('#rq-h', bg).textContent = k === 'Add-on' ? 'Request an add-on' : k === 'Change' ? 'Change my plan' : 'Ask a question';
+      $('#body-l', bg).textContent = k === 'Question' ? 'Details' : 'Details (optional)';
+      $('#body', bg).placeholder = k === 'Change' ? "Anything we should know? What's prompting the change?" : k === 'Add-on' ? 'When you need it, or anything that helps us plan.' : 'Anything that helps us get it right.';
+    };
+    show();
+    $$('[data-k]', bg).forEach((b) => b.onclick = () => { k = b.dataset.k; show(); });
+    $$('[data-plan]', bg).forEach((b) => b.onclick = () => { plan = b.dataset.plan; $$('[data-plan]', bg).forEach((x) => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', x === b); }); });
     $('#cx', bg).onclick = () => bg.remove();
     $('#rf', bg).onsubmit = async (e) => {
       e.preventDefault(); if (viewOnly()) return;
+      if (k === 'Question' && !$('#subj', bg).value.trim()) { $('#qerr', bg).textContent = 'Add a short subject.'; return; }
       const btn = $('#send', bg); btn.disabled = true; $('#qerr', bg).textContent = '';
-      try { const r = await api('request', { kind: k, addon: k === 'Add-on' ? $('#addon', bg).value : null, subject: $('#subj', bg).value, body: $('#body', bg).value }); bg.remove(); toast(r.message); await load(); }
+      try { const r = await api('request', { kind: k, addon: k === 'Add-on' ? $('#addon', bg).value : null, plan: k === 'Change' ? plan : null, subject: k === 'Question' ? $('#subj', bg).value : '', body: $('#body', bg).value }); bg.remove(); toast(r.message); await load(); }
       catch (err) { $('#qerr', bg).textContent = err.message; btn.disabled = false; }
     };
   });
@@ -644,7 +669,7 @@ function requests() {
   v.innerHTML = `<div class="hello"><h1>Requests</h1><p>Questions, add-ons, plan changes and video or photo changes. Everything you've sent us, and our replies, lives here.</p></div>
   <div class="row" style="margin-bottom:18px"><button class="btn" id="nq">${icon('ask')}Ask a question</button><button class="btn ghost" id="na">${icon('plus')}Request an add-on</button></div>
   <div class="card">${data.requests.length ? `<div class="list">${data.requests.map((r) => `<div class="li" style="align-items:flex-start"><div class="t">${withNew(r.is_new, 'New reply', esc(r.subject))}
-      <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
+      <span>${r.kind === 'Revision' ? 'Changes' : r.kind === 'Change' ? 'Plan change' : r.kind === 'Other' ? 'Question' : esc(r.kind)}${r.addon && r.addon !== r.subject ? ' · ' + esc(r.addon) : ''} · sent ${fmtDate(r.created_at.slice(0, 10))}</span>
       ${r.body ? `<div style="margin-top:6px;white-space:pre-wrap;font-size:14.5px">${esc(r.body)}</div>` : ''}
       ${r.reply ? `<div style="margin-top:10px;padding:10px 12px;background:var(--tint);border-radius:10px;font-size:14.5px"><span class="mono muted">Storygrain</span><div style="white-space:pre-wrap">${esc(r.reply)}</div></div>` : ''}</div>
       ${r.status === 'Open' ? `<div style="margin-top:8px"><button class="lk" data-cancel="${r.id}" style="background:none;border:0;padding:0;cursor:pointer;font-size:13.5px;color:var(--muted);text-decoration:underline">Cancel this request</button></div>` : ''}</div>
@@ -770,13 +795,13 @@ function account() {
       <div class="card"><h2>Your plan${p?.is_test ? '<span class="pill test">Test</span>' : ''}</h2>
         ${p ? `<div class="row" style="align-items:baseline;margin-bottom:12px"><span style="font-size:28px;font-weight:800">${esc(p.package)}</span><span class="muted">${money(p.monthly_price)}/month</span></div>
         <ul class="inc">${includes.map((i) => `<li>${esc(i)}</li>`).join('')}</ul>
-        <button class="btn ghost sm" style="margin-top:14px" id="chg">Ask about changing my plan</button>` : `<p class="empty">We're setting up your plan. Check back soon.</p>`}</div>
+        <button class="btn ghost sm" style="margin-top:14px" id="chg">Change my plan</button>` : `<p class="empty">We're setting up your plan. Check back soon.</p>`}</div>
       <div class="card"><h2>Agreement</h2>${a ? `<dl class="kv">
         <dt>Started</dt><dd>${fmtLong(a.start_date)}</dd>
-        <dt>Minimum term</dt><dd>${a.min_months} months, through ${fmtLong(a.min_end)}</dd>
-        <dt>After that</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>
+        ${a.min_months > 1 ? `<dt>Minimum term</dt><dd>${a.min_months} months, through ${fmtLong(a.min_end)}</dd>
+        <dt>After that</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>` : `<dt>Term</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>`}
         ${a.status !== 'Active' ? `<dt>Status</dt><dd>${esc(a.status)}${a.end_date ? ' · ends ' + fmtLong(a.end_date) : ''}</dd>` : ''}</dl>
-        <p class="hint" style="margin-top:12px">${a.in_minimum ? `You're in your first ${a.min_months} months.` : `You're past the minimum term.`} Paused months still count toward the minimum. You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
+        <p class="hint" style="margin-top:12px">${a.min_months <= 1 ? '' : a.in_minimum ? `You're in your first ${a.min_months} months. ` : `You're past the minimum term. `}Paused months still count toward the minimum. You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
     </div>
     <div class="grid" style="align-content:start">
       <div class="card"><h2>Billing${bl?.set_up && bl.test ? '<span class="pill test">Test mode</span>' : ''}</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(bl?.next_amount ?? p.monthly_price)}</dd>${(bl?.set_up ? bl.next_bill : p.next_bill) ? `<dt>Next bill</dt><dd>${fmtLong(bl?.set_up ? bl.next_bill : p.next_bill)}</dd>` : ''}</dl>

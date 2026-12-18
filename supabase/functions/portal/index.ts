@@ -687,15 +687,24 @@ async function review(who: any, b: any) {
 }
 
 async function request(who: any, b: any) {
-  const kind = ["Question", "Add-on", "Change", "Other"].includes(b.kind) ? b.kind : "Question"; // Revision only comes from review
-  const subject = clean(b.subject, 160), body = clean(b.body, 4000);
+  const kind = ["Question", "Add-on", "Change"].includes(b.kind) ? b.kind : "Question"; // Revision only comes from review; old "Other" requests count as questions
+  let subject = clean(b.subject, 160);
+  const body = clean(b.body, 4000);
   const addon = kind === "Add-on" ? clean(b.addon, 120) || null : null;
+  if (kind === "Change") {
+    // Plan changes pick a package instead of typing a subject.
+    const { data: cur } = await admin.from("client_plans").select("package").eq("company_id", who.companyId).maybeSingle();
+    const to = ["Starter", "Standard", "Full"].includes(b.plan) ? b.plan : null;
+    if (!to) throw new Oops("Pick the plan you'd like to switch to.");
+    if (to === cur?.package) throw new Oops(`You're already on ${to}.`);
+    subject = `Switch from ${cur?.package || "current plan"} to ${to}`;
+  }
   if (!subject && !addon) throw new Oops("Add a short subject.");
   const title = subject || addon!;
   const { data: co } = await admin.from("companies").select("name").eq("id", who.companyId).single();
-  const taskId = await addTask(`${kind === "Add-on" ? "Add-on request" : "Client " + kind.toLowerCase()} from ${co?.name}: ${title}`, who.companyId, 1);
+  const taskId = await addTask(`${kind === "Add-on" ? "Add-on request" : kind === "Change" ? "Plan change request" : "Client question"} from ${co?.name}: ${title}`, who.companyId, 1);
   await admin.from("client_requests").insert({ company_id: who.companyId, kind, addon, subject: title, body: body || null, task_id: taskId || null, created_by: who.name ? `${who.name} <${who.email}>` : who.email });
-  await alertTeam(who, `${kind === "Add-on" ? "Add-on request" : kind} from ${co?.name}: ${title}`, [`${who.name || who.email} (${who.email}) sent a ${kind.toLowerCase()}${addon ? ` for ${addon}` : ""}:`, title, ...(body ? [body] : [])]);
+  await alertTeam(who, `${kind === "Add-on" ? "Add-on request" : kind === "Change" ? "Plan change request" : "Question"} from ${co?.name}: ${title}`, [`${who.name || who.email} (${who.email}) sent ${kind === "Add-on" ? "an add-on request" : kind === "Change" ? "a plan change request" : "a question"}${addon ? ` for ${addon}` : ""}:`, title, ...(body ? [body] : [])]);
   return { ok: true, message: "Sent. We'll get back to you within one business day." };
 }
 
