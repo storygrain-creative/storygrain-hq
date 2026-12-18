@@ -97,7 +97,8 @@ async function gfolder(tok: string, name: string, parent = "root") {
 async function fileContract(pdfUrl: string, business: string, d: any) {
   // Only the file Netlify stored for this submission, and only a real PDF. This endpoint is public, so nothing else gets filed.
   const host = new URL(pdfUrl).hostname;
-  if (!/(^|\.)(netlify\.com|netlify\.app|amazonaws\.com|storygrain\.co)$/.test(host)) throw new Error("unexpected PDF host " + host);
+  // Netlify serves form uploads from its CDN host (d33wubrfki0l68.cloudfront.net).
+  if (host !== "d33wubrfki0l68.cloudfront.net" && !/(^|\.)(netlify\.com|netlify\.app|storygrain\.co)$/.test(host)) throw new Error("unexpected PDF host " + host);
   const res = await fetch(pdfUrl);
   if (!res.ok) throw new Error("PDF fetch " + res.status);
   const bytes = new Uint8Array(await res.arrayBuffer());
