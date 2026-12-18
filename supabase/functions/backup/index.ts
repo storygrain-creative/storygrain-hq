@@ -1,5 +1,7 @@
 // Nightly backup: every HQ table to one JSON file in the private 'backups' bucket, plus an offsite copy
 // in the hello@ Google Drive folder "Storygrain HQ backups". Both keep 30 days.
+// It also rewrites a readable Google Sheet, "Storygrain HQ backup", in that folder: one tab each for companies,
+// people, deals, clients, meetings, tasks, deliverables and notes, so the essentials can be looked up without HQ.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
@@ -57,6 +59,76 @@ async function offsite(name: string, body: string, cutoff: string) {
   return "copied to Google Drive";
 }
 
+// The readable Sheet. Rewritten whole each night; Google's version history keeps earlier days.
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+const ct = (iso?: string | null) => iso ? new Date(iso).toLocaleString("en-US", { timeZone: "America/Chicago", month: "short", day: "numeric", year: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+const cell = (v: unknown) => v == null ? "" : Array.isArray(v) ? v.join(", ") : String(v).slice(0, 45000);
+function readable(t: Record<string, any[]>) {
+  const co = new Map(t.companies.map((c: any) => [c.id, c.name]));
+  const name = (id?: string) => (id && co.get(id)) || "";
+  const byName = (a: any[], f: (x: any) => string) => [...a].sort((x, y) => f(x).localeCompare(f(y)));
+  const now = new Date().toISOString(), today = now.slice(0, 10);
+  return {
+    Companies: [["Company", "Phone", "Address", "Website", "Location", "Instagram", "Facebook", "TikTok", "LinkedIn", "YouTube", "Tags", "Added"],
+      ...byName(t.companies, (c) => c.name || "").map((c: any) => [c.name, c.phone, c.address, c.domain, c.location, c.instagram, c.facebook, c.tiktok, c.linkedin, c.youtube, c.tags, (c.created_at || "").slice(0, 10)])],
+    People: [["Name", "Company", "Title", "Email", "Phone", "Notes"],
+      ...byName(t.people, (p) => name(p.company_id) + p.name).map((p: any) => [p.name, name(p.company_id), p.title, p.email, p.phone, p.description])],
+    Deals: [["Company", "Deal", "Stage", "Package", "Monthly value", "Next step", "Last contacted", "Times contacted", "Lead source", "Brought in by", "Lost reason"],
+      ...byName(t.deals, (d) => name(d.company_id) || d.name || "").map((d: any) => [name(d.company_id), d.name, d.stage, d.package, d.value, d.next_step, d.last_contacted, d.times_contacted, d.lead_source, d.brought_in_by, d.lost_reason])],
+    Clients: [["Company", "Package", "Monthly price", "Status", "Start date", "Minimum months", "Shoot hours", "Videos", "Photos", "Billing", "Test client"],
+      ...byName(t.client_plans, (p) => name(p.company_id)).map((p: any) => [name(p.company_id), p.package, p.monthly_price, p.status, p.start_date, p.min_months, p.shoot_hours, p.videos_included, p.photos_included, p.stripe_subscription_id ? "Set up in Stripe" : "Not started", p.is_test ? "Yes" : ""])],
+    Meetings: [["When (Central)", "Type", "Company", "Who", "Email", "Phone", "Where", "Status"],
+      ...[...t.bookings.filter((b: any) => (b.ends_at || "") >= now && b.status !== "removed" && b.status !== "cancelled").map((b: any) => [b.starts_at, ct(b.starts_at), b.kind === "shoot" ? "Shoot" : "Meeting", name(b.company_id), b.name || b.title, b.email, b.phone, b.meet_url ? "Video call: " + b.meet_url : b.address, b.status]),
+        ...t.shoots.filter((x: any) => (x.starts_at || "") >= now && x.status !== "Cancelled" && !x.booking_id).map((x: any) => [x.starts_at, ct(x.starts_at), `Shoot (${x.hours || "?"} hr)`, name(x.company_id), "", "", "", x.location, x.status])]
+        .sort((a, b) => String(a[0]).localeCompare(String(b[0]))).map((r) => r.slice(1))],
+    Tasks: [["Due", "Task", "Company", "For", "Created by"],
+      ...t.tasks.filter((x: any) => !x.done).sort((a: any, b: any) => (a.due || "9999").localeCompare(b.due || "9999")).map((x: any) => [x.due, x.title, name(x.company_id), x.assignee, x.created_by])],
+    Deliverables: [["Company", "Title", "Kind", "Stage", "Due", "Goes live", "Posted link", "Drive folder"],
+      ...t.deliverables.filter((d: any) => d.stage !== "Archived").sort((a: any, b: any) => (name(a.company_id) + (a.post_date || a.due || "")).localeCompare(name(b.company_id) + (b.post_date || b.due || ""))).map((d: any) => [name(d.company_id), d.title, d.kind, d.stage, d.due, d.post_date, d.posted_url, d.drive_folder_url])],
+    Notes: [["Date", "Company", "Title", "Note", "By"],
+      ...[...t.notes].sort((a: any, b: any) => (b.created_at || "").localeCompare(a.created_at || "")).map((n: any) => [ct(n.created_at), name(n.company_id), n.title, n.body, n.created_by])],
+    _stamp: `Last updated ${ct(now)} Central. Read-only copy of Storygrain HQ, rewritten every night. Edits here are overwritten.`,
+    _today: today,
+  } as Record<string, any>;
+}
+async function sheetsApi(token: string, url: string, body?: unknown) {
+  const r = await fetch(url, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json();
+  if (!r.ok) throw new Error(`Sheets: ${JSON.stringify(j.error?.message || j)}`);
+  return j;
+}
+async function readableSheet(t: Record<string, any[]>) {
+  const scopes = (await secret("google_scopes")) || "";
+  if (!/auth\/drive(\s|$)/.test(scopes)) return "Sheet waiting on a Google reconnect";
+  const token = await googleToken();
+  const data = readable(t);
+  const tabs = Object.keys(data).filter((k) => !k.startsWith("_"));
+  let id = await secret("backup_sheet_id");
+  if (id) {
+    const f = await drive(token, `https://www.googleapis.com/drive/v3/files/${id}?fields=id,trashed`).catch(() => null);
+    if (!f || f.trashed) id = undefined;
+  }
+  if (!id) {
+    const made = await sheetsApi(token, SHEETS, { properties: { title: "Storygrain HQ backup" }, sheets: tabs.map((title) => ({ properties: { title, gridProperties: { frozenRowCount: 2 } } })) });
+    id = made.spreadsheetId as string;
+    await admin.from("app_secrets").upsert({ key: "backup_sheet_id", value: id, updated_at: new Date().toISOString() });
+    const folder = await secret("drive_backup_folder");
+    if (folder) await drive(token, `https://www.googleapis.com/drive/v3/files/${id}?addParents=${folder}&removeParents=root&fields=id`, { method: "PATCH" }).catch(() => null);
+    // Bold header row on every tab.
+    await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: made.sheets.map((s: any) => ({ repeatCell: { range: { sheetId: s.properties.sheetId, startRowIndex: 1, endRowIndex: 2 }, cell: { userEnteredFormat: { textFormat: { bold: true } } }, fields: "userEnteredFormat.textFormat.bold" } })) });
+  } else {
+    // Add any tab that's missing (if someone deleted one, or a new tab was added here).
+    const meta = await sheetsApi(token, `${SHEETS}/${id}?fields=sheets.properties.title`);
+    const have = new Set(meta.sheets.map((s: any) => s.properties.title));
+    const missing = tabs.filter((x) => !have.has(x));
+    if (missing.length) await sheetsApi(token, `${SHEETS}/${id}:batchUpdate`, { requests: missing.map((title) => ({ addSheet: { properties: { title, gridProperties: { frozenRowCount: 2 } } } })) });
+  }
+  await sheetsApi(token, `${SHEETS}/${id}/values:batchClear`, { ranges: tabs.map((x) => `'${x}'`) });
+  await sheetsApi(token, `${SHEETS}/${id}/values:batchUpdate`, { valueInputOption: "RAW",
+    data: tabs.map((x) => ({ range: `'${x}'!A1`, values: [[data._stamp], ...data[x].map((row: unknown[]) => row.map(cell))] })) });
+  return `Sheet updated (https://docs.google.com/spreadsheets/d/${id})`;
+}
+
 async function all(table: string) {
   const rows: unknown[] = [];
   for (let from = 0; ; from += 1000) {
@@ -87,6 +159,10 @@ Deno.serve(async (req) => {
     let copy: string, copied = true;
     try { copy = await offsite(`hq-${day}.json`, body, cutoff); }
     catch (err) { copy = "Google Drive copy failed: " + String(err).slice(0, 160); copied = false; }
+    let sheet: string;
+    try { sheet = await readableSheet(out as Record<string, any[]>); }
+    catch (err) { sheet = "Readable Sheet failed: " + String(err).slice(0, 160); copied = false; }
+    copy = `${copy}; ${sheet}`;
     await admin.from("system_status").upsert({ key: "backup", ok: copied, detail: `Saved hq-${day}.json (${total} records, ${Math.round(body.length / 1024)} KB); ${copy}`, updated_at: new Date().toISOString() });
     return Response.json({ ok: true, file: `hq-${day}.json`, counts, removed: old, offsite: copy });
   } catch (err) {
