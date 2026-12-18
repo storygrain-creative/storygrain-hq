@@ -1827,6 +1827,7 @@ function bindPortal(v, pt, co, reload) {
       ${withEmail.length ? `<label>Person</label><select class="input" id="pu-p"><option value="">Someone else</option>${withEmail.map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.email)}</option>`).join('')}</select>` : ''}
       <div id="pu-other"><label>Name</label><input class="input" id="pu-n"><label>Email</label><input class="input" id="pu-e" type="email"></div>
       <label class="chk" style="margin-top:14px!important"><input type="checkbox" id="pu-inv" checked> Email them a welcome with a sign-in link</label>
+      ${pt.plan && !pt.plan.stripe_subscription_id ? `<label class="chk" style="font-weight:400"><input type="checkbox" id="pu-bill" checked> Start billing too: their first ${esc(pt.plan.package)} invoice ($${Number(pt.plan.monthly_price || 0).toLocaleString()}) is ready to pay in the portal, and the welcome email mentions it</label>` : ''}
       <p class="muted" style="font-size:12.5px;margin:6px 0 0">Sent from hello@. After the first hour, they sign in at ${PORTAL_URL.replace('https://', '').replace(/\/$/, '')} with this email.</p>
       <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Add login</button></div></form>`, (s) => {
       $('#cx', s).onclick = () => s.remove();
@@ -1835,7 +1836,9 @@ function bindPortal(v, pt, co, reload) {
         const pp = sel?.value ? withEmail.find(x => x.id === sel.value) : null;
         const email = (pp ? pp.email : $('#pu-e', s).value).trim().toLowerCase(); if (!email) return toast('Add an email');
         const [nu] = await q(sb.from('client_users').insert({ company_id: co.id, person_id: pp?.id || null, email, name: pp ? pp.name : ($('#pu-n', s).value.trim() || null), created_by: who }).select('id'));
-        const send = $('#pu-inv', s).checked; s.remove();
+        const send = $('#pu-inv', s).checked, bill = $('#pu-bill', s)?.checked; s.remove();
+        // Billing starts before the welcome goes out, so the email can point them to their first invoice.
+        if (bill) { try { const j = await portalApi({ action: 'billing_setup', as: co.id, email, start: 'now' }); toast(j.message); } catch (err) { toast('Login added, but billing didn\'t start: ' + err.message); } }
         if (send && nu) { try { const r = await sendInvite(nu.id); toast(r.message); } catch (err) { toast('Login added, but the email failed: ' + err.message); } } else toast('Login added');
         reload(); };
     });
