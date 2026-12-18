@@ -161,7 +161,7 @@ Deno.serve(async (req) => {
     catch (err) { copy = "Google Drive copy failed: " + String(err).slice(0, 160); copied = false; }
     let sheet: string;
     try { sheet = await readableSheet(out as Record<string, any[]>); }
-    catch (err) { sheet = "Readable Sheet failed: " + String(err).slice(0, 160); copied = false; }
+    catch (err) { sheet = "Readable Sheet failed: " + String(err).slice(0, 160); } // the real backup still counts as done
     copy = `${copy}; ${sheet}`;
     await admin.from("system_status").upsert({ key: "backup", ok: copied, detail: `Saved hq-${day}.json (${total} records, ${Math.round(body.length / 1024)} KB); ${copy}`, updated_at: new Date().toISOString() });
     return Response.json({ ok: true, file: `hq-${day}.json`, counts, removed: old, offsite: copy });
