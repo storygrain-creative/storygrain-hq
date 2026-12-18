@@ -825,7 +825,7 @@ async function companyPage(id) {
         <dt>Client group</dt><dd><input class="edit" data-f="client_group" value="${esc(co.client_group || '')}"></dd>
         <dt>About</dt><dd><textarea class="edit" data-f="description" style="min-height:120px">${esc(co.description || '')}</textarea></dd>
         ${SOCIALS.map(([k, l]) => `<dt>${l}</dt><dd><input class="edit" data-f="${k}" value="${esc(co[k] || '')}" placeholder="handle or link"></dd>`).join('')}
-      </dl><div class="row" style="gap:16px;margin-top:14px"><button class="link" id="mergeco" style="font-size:12.5px;color:var(--muted)">Merge a duplicate into this</button><button class="link" id="delco" style="font-size:12.5px;color:var(--muted)">Delete company</button></div></div>
+      </dl><div style="display:flex;flex-wrap:wrap;gap:10px;margin-top:18px;padding-top:16px;border-top:1px solid var(--line)"><button class="btn ghost sm" id="mergeco">Merge a duplicate</button><button class="btn danger sm" id="delco">Delete company</button></div></div>
     </div>
   </div>`;
   const reload = () => companyPage(id);
