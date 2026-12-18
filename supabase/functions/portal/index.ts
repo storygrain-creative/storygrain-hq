@@ -144,14 +144,14 @@ async function billing(plan: any) {
   if (!plan?.stripe_customer_id) return { connected: true, set_up: false };
   const [inv, sub, pend] = await Promise.all([
     stripe("GET", "invoices", { customer: plan.stripe_customer_id, limit: 12 }),
-    plan.stripe_subscription_id ? stripe("GET", `subscriptions/${plan.stripe_subscription_id}`).catch(() => null) : null,
+    plan.stripe_subscription_id ? stripe("GET", `subscriptions/${plan.stripe_subscription_id}`, { "expand[]": "default_payment_method" }).catch(() => null) : null,
     stripe("GET", "invoiceitems", { customer: plan.stripe_customer_id, pending: "true", limit: 20 }).catch(() => ({ data: [] })),
   ]);
   const upcoming = (pend.data || []).map((i: any) => ({ description: i.description, amount: i.amount / 100 }));
   const item = sub?.items?.data?.[0];
   let autopay = null;
   if (sub?.collection_method === "charge_automatically" && sub.default_payment_method) {
-    const pm = await stripe("GET", `payment_methods/${typeof sub.default_payment_method === "string" ? sub.default_payment_method : sub.default_payment_method.id}`).catch(() => null);
+    const pm = typeof sub.default_payment_method === "string" ? await stripe("GET", `payment_methods/${sub.default_payment_method}`).catch(() => null) : sub.default_payment_method;
     autopay = pm?.card ? `${pm.card.brand[0].toUpperCase()}${pm.card.brand.slice(1)} ending ${pm.card.last4}` : pm?.us_bank_account ? `${pm.us_bank_account.bank_name || "Bank"} ending ${pm.us_bank_account.last4}` : "On";
   }
   return {
@@ -504,7 +504,7 @@ async function purge(who: any) {
 }
 
 // Everything dated for the Calendar tab: post dates, shoots and meetings, from 3 months back to 6 ahead.
-async function calendarFor(companyId: string, work: any[], shoots: any[]) {
+function calendarFor(work: any[], shoots: any[], meets: any[]) {
   const from = addMonths(ymd(new Date()), -3), to = addMonths(ymd(new Date()), 6);
   const time = (iso: string) => new Date(iso).toLocaleTimeString("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "2-digit" });
   const out: any[] = [];
@@ -512,9 +512,7 @@ async function calendarFor(companyId: string, work: any[], shoots: any[]) {
     out.push({ date: d.post_date, type: "post", title: d.title, detail: `${d.kind}${Number(d.qty) > 1 ? ` (${d.qty})` : ""}`, stage: d.stage_label, posted: d.stage === "Posted", id: d.id });
   for (const s of shoots) { const day = ymd(new Date(s.starts_at)); if (day >= from && day <= to)
     out.push({ date: day, time: time(s.starts_at), type: "shoot", title: "Shoot", detail: `${Number(s.hours)} hours${s.location ? " · " + s.location : ""}` }); }
-  const { data: meets } = await admin.from("bookings").select("starts_at,title,kind").eq("company_id", companyId).eq("status", "booked").neq("kind", "shoot")
-    .gte("starts_at", from + "T00:00:00Z").lte("starts_at", to + "T23:59:59Z");
-  for (const m of meets || []) out.push({ date: ymd(new Date(m.starts_at)), time: time(m.starts_at), type: "meeting", title: "Meeting with Storygrain", detail: "" });
+  for (const m of (meets || []).filter((x: any) => { const d = ymd(new Date(x.starts_at)); return d >= from && d <= to; })) out.push({ date: ymd(new Date(m.starts_at)), time: time(m.starts_at), type: "meeting", title: "Meeting with Storygrain", detail: "" });
   return out.sort((a, b) => (a.date + (a.time || "")).localeCompare(b.date + (b.time || "")));
 }
 
@@ -534,11 +532,13 @@ async function caller(req: Request, as?: string) {
   const { data } = await admin.auth.getUser(tok);
   const email = (data?.user?.email || "").toLowerCase();
   if (!email) throw new Oops("Please sign in again.", 401);
-  const { data: team } = await admin.from("team_members").select("name").eq("email", email).maybeSingle();
+  const [{ data: team }, { data: cu }] = await Promise.all([
+    admin.from("team_members").select("name").eq("email", email).maybeSingle(),
+    admin.from("client_users").select("id,company_id,name,active").eq("email", email).maybeSingle(),
+  ]);
   if (team && !as) {
     // A team email that also has its own client login (the demo client) signs in as that client.
-    const { data: own } = await admin.from("client_users").select("id,company_id,name,active").eq("email", email).eq("active", true).maybeSingle();
-    if (own) return { email, name: (own.name as string) || team.name, companyId: own.company_id as string, team: false, userId: own.id as string };
+    if (cu?.active) return { email, name: (cu.name as string) || team.name, companyId: cu.company_id as string, team: false, userId: cu.id as string };
   }
   if (team) {
     if (!as) throw new Oops("Pick a client in HQ and use View as client.", 403);
@@ -546,7 +546,6 @@ async function caller(req: Request, as?: string) {
     if (!co) throw new Oops("That client wasn't found.", 404);
     return { email, name: team.name as string, companyId: co.id as string, team: true };
   }
-  const { data: cu } = await admin.from("client_users").select("id,company_id,name,active").eq("email", email).maybeSingle();
   if (!cu || !cu.active) throw new Oops("This email doesn't have portal access. Reply to any of our emails and we'll sort it out.", 403);
   return { email, name: (cu.name as string) || "", companyId: cu.company_id as string, team: false, userId: cu.id as string };
 }
@@ -558,19 +557,26 @@ async function dashboard(who: any) {
   const in14 = addDays(today, 14);
   const mStart = monthStart(today), mEnd = monthEnd(today);
   const histStart = addMonths(mStart, -5);
+  // Everything is fetched at the same time; billing (the slow part, it asks Stripe) starts as soon as the plan is known.
+  const planQ = Promise.resolve(admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle()); // one request, shared by the plan and billing
+  const billQ = planQ.then(({ data }) => billing(data)).catch((e: unknown) => { console.error(e); return { connected: true, error: true }; });
+  const sideQ = Promise.all([
+    who.userId ? admin.from("client_users").select("requests_seen_at,content_seen_at").eq("id", who.userId).single() : Promise.resolve({ data: null }),
+    shootLinks(id), mediaUrl(id),
+    admin.from("bookings").select("starts_at,title,kind").eq("company_id", id).eq("status", "booked").neq("kind", "shoot"),
+    !who.team && who.userId ? admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId) : null,
+  ]);
   const [{ data: co }, { data: plan }, { data: items }, { data: shoots }, { data: reqs }, { data: files }, { data: reports }] = await Promise.all([
     admin.from("companies").select("name").eq("id", id).single(),
-    admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle(),
+    planQ,
     admin.from("deliverables").select("id,title,kind,stage,qty,shoot_date,due,post_date,review_url,posted_url,client_feedback,client_decision,client_reviewed_at,updated_at,drive_folder_id,drive_folder_url,client_updated_at,addon_amount,addon_invoice_id").eq("company_id", id).eq("client_visible", true),
     admin.from("shoots").select("id,starts_at,hours,location,details,status").eq("company_id", id).neq("status", "Cancelled").order("starts_at"),
     admin.from("client_requests").select("id,kind,addon,subject,body,status,reply,created_at,done_at,deliverable_id,replied_at").eq("company_id", id).order("created_at", { ascending: false }).limit(50),
     admin.from("client_files").select("id,name,size,mime,uploaded_by,created_at,folder").eq("company_id", id).order("created_at", { ascending: false }).limit(100),
     admin.from("client_reports").select("id,month,summary,link").eq("company_id", id).order("month", { ascending: false }).limit(12),
   ]);
-  const { data: me } = who.userId ? await admin.from("client_users").select("requests_seen_at,content_seen_at").eq("id", who.userId).single() : { data: null };
+  const [[{ data: me }, links, media, { data: meets }], bill] = await Promise.all([sideQ, billQ]) as any;
   const newer = (a: string | null, b: string | null) => !!(a && b && a > b);
-  const bill = await billing(plan).catch((e) => { console.error(e); return { connected: true, error: true }; });
-  if (!who.team && who.userId) await admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId);
 
   const work = (items || []).map((d: any) => ({ ...d, date: workDate(d), stage_label: STAGE_LABEL[d.stage] || d.stage }));
   const inMonth = (d: any, a: string, b: string) => d.date && d.date >= a && d.date <= b;
@@ -633,10 +639,10 @@ async function dashboard(who: any) {
     files: files || [],
     reports: reports || [],
     addons: ADDONS,
-    shoot_links: await shootLinks(id),
-    calendar: await calendarFor(id, work, shoots || []),
+    shoot_links: links,
+    calendar: calendarFor(work, shoots || [], meets || []),
     contact: { email: TEAM },
-    media_url: await mediaUrl(id),
+    media_url: media,
   };
 }
 
