@@ -406,9 +406,10 @@ async function openRevision(r, onDone) {
   if (!d) return replyRequest(r, onDone, true);
   location.hash = `#/delivery/${d.company_id}/${d.id}`;
 }
-function replyRequest(r, onDone, noDeliverable) {
+function replyRequest(r, onDone, noDeliverable, plain) {
   if (r.kind === 'Revision' && r.deliverable_id && !noDeliverable && r.status === 'Open') return openRevision(r, onDone);
   if (r.kind === 'Add-on') return addonRequest(r, onDone);
+  if (!plain && r.kind === 'Change' && r.status === 'Open' && /to (Starter|Standard|Full)$/.test(r.subject)) return planChangeRequest(r, onDone);
   modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">${esc(KIND_LABEL[r.kind] || r.kind)} · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
     <form id="rqf"><label>Your reply (they see it under their request in the portal)</label><textarea id="rq-r" style="min-height:110px" required>${esc(r.reply || '')}</textarea>
     <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button>${r.status !== 'Open' ? '<button type="button" class="btn ghost" id="rq-open">Reopen</button>' : ''}<button class="btn">${r.status === 'Open' ? 'Send reply' : 'Save'}</button></div></form>`, (s) => {
@@ -418,6 +419,34 @@ function replyRequest(r, onDone, noDeliverable) {
       await q(sb.from('client_requests').update({ reply: $('#rq-r', s).value.trim(), status: 'Done', done_at: r.done_at || new Date().toISOString() }).eq('id', r.id));
       if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
       s.remove(); toast('Reply sent to their portal'); onDone?.(); };
+  });
+}
+
+// Plan change requests: one click switches their plan in HQ and Stripe (from their next monthly bill, no partial charges) and replies in their portal.
+async function planChangeRequest(r, onDone) {
+  const to = r.subject.match(/to (Starter|Standard|Full)$/)[1];
+  const [plan] = await q(sb.from('client_plans').select('*').eq('company_id', r.company_id));
+  const d = PLAN_DEFAULTS[to], from = plan?.package || 'their current plan';
+  const money = (n) => '$' + Number(n || 0).toLocaleString();
+  modal(`<h2>${esc(r.subject)}</h2><p class="muted" style="font-size:13px">Plan change · from ${esc(r.created_by || 'the client')} · ${fmtDateLong(r.created_at.slice(0, 10))}</p>${r.body ? `<div class="note" style="white-space:pre-wrap">${esc(r.body)}</div>` : ''}
+    <dl class="kv" style="margin:14px 0"><dt>Now</dt><dd>${esc(from)}${plan ? ` · ${money(plan.monthly_price)}/month` : ''}</dd><dt>New</dt><dd><b>${esc(to)} · ${money(d.monthly_price)}/month</b></dd>
+      <dt>When</dt><dd>Their next monthly bill. No partial charges.</dd>${plan?.stripe_subscription_id ? '' : '<dt>Billing</dt><dd class="muted">Not started yet, so only HQ changes. Their first invoice will use the new price.</dd>'}</dl>
+    <form id="pcf"><label>Reply (they see it under their request in the portal)</label><textarea id="pc-r" style="min-height:90px">You're all set. You're moving to ${esc(to)} (${money(d.monthly_price)}/month) starting with your next monthly bill.</textarea>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button type="button" class="btn ghost" id="pc-no">Reply without changing</button><button class="btn">Approve and switch</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $('#pc-no', s).onclick = () => { s.remove(); replyRequest(r, onDone, true, true); };
+    $('#pcf', s).onsubmit = async (e) => { e.preventDefault();
+      const btn = $('#pcf button:not([type])', s); btn.disabled = true; btn.textContent = 'Switching…';
+      try {
+        await q(sb.from('client_plans').update({ package: to, monthly_price: d.monthly_price, shoot_hours: d.shoot_hours, videos_included: d.videos_included, photos_included: d.photos_included, updated_at: new Date().toISOString(), updated_by: me() }).eq('company_id', r.company_id));
+        await q(sb.from('deals').update({ package: to, value: d.monthly_price }).eq('company_id', r.company_id).in('stage', ['Signed', 'Active Client']));
+        let msg = `Switched to ${to}`;
+        if (plan?.stripe_subscription_id) { const j = await portalApi({ action: 'billing_manage', as: r.company_id, op: 'sync_price' }); msg = j.message; }
+        await q(sb.from('client_requests').update({ reply: $('#pc-r', s).value.trim(), status: 'Done', done_at: new Date().toISOString() }).eq('id', r.id));
+        if (r.task_id) await q(sb.from('tasks').update({ done: true }).eq('id', r.task_id));
+        s.remove(); toast(msg); onDone?.();
+      } catch (err) { btn.disabled = false; btn.textContent = 'Approve and switch'; toast(err.message); }
+    };
   });
 }
 
