@@ -393,3 +393,11 @@ a.day.go:focus-visible{outline:2px solid var(--forest);outline-offset:-2px}
 .working{animation:working 1s ease-in-out infinite;cursor:progress}
 @keyframes working{0%,100%{opacity:1}50%{opacity:.45}}
 @media (prefers-reduced-motion:reduce){.working{animation:none;opacity:.6}}
+
+/* Loading state with a moving bar; after 20s it says it's slow and offers Try again */
+.loadbox p{margin:0 0 10px;color:var(--muted)}
+.loadbar{height:4px;background:var(--tint);border-radius:9px;overflow:hidden;position:relative;max-width:420px}
+.loadbar i{position:absolute;top:0;bottom:0;left:0;width:35%;background:var(--forest);border-radius:9px;animation:busy 1.2s var(--ease) infinite}
+.loadbox.slow .loadbar i{background:var(--warn)}
+.loadbox .btn{margin-top:12px}
+@media (prefers-reduced-motion:reduce){.loadbar i{animation:none;width:100%;opacity:.5}}

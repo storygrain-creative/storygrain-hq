@@ -413,11 +413,21 @@ const fmtDur = (t) => t == null ? '' : `${Math.floor(t / 60)}:${String(t % 60).p
 const extOf = (n) => (n.split('.').length > 1 ? n.split('.').pop() : '').slice(0, 5).toUpperCase();
 const ALBUM_SHOW = 8;
 
+// A loading state that's clearly alive: a sliding bar under the text. If it runs past 20 seconds,
+// it says so and offers Try again, so nobody is left wondering whether it froze.
+const loadBox = (text) => `<div class="loadbox" data-since="${Date.now()}"><p>${esc(text)}</p><div class="loadbar"><i></i></div></div>`;
+function watchLoad(root, retry) {
+  const box = root.querySelector('.loadbox'); if (!box) return;
+  setTimeout(() => { if (!box.isConnected) return;
+    box.classList.add('slow'); box.querySelector('p').textContent = 'This is taking longer than usual.';
+    box.insertAdjacentHTML('beforeend', '<button class="btn ghost sm" type="button">Try again</button>');
+    box.querySelector('button').onclick = retry; }, 20000);
+}
 async function mediaView() {
   const v = $('#v');
-  if (!mediaData) { v.innerHTML = `${contentHead()}<div class="card"><p class="muted">Loading your media…</p></div>`; bindHead(v); }
+  if (!mediaData) { v.innerHTML = `${contentHead()}<div class="card">${loadBox('Loading your media…')}</div>`; bindHead(v); watchLoad(v, () => { mediaLoading = null; mediaView(); }); }
   try { await ensureMedia(); }
-  catch (e) { v.querySelector('.card').innerHTML = `<p class="err">${esc(e.message)}</p>`; return; }
+  catch (e) { const c = v.querySelector('.card'); if (c) { c.innerHTML = `<p class="err">${esc(e.message)}</p><button class="btn ghost sm" type="button" style="margin-top:10px">Try again</button>`; c.querySelector('button').onclick = () => mediaView(); } return; }
   if (tab !== 'content' || contentMode !== 'media') return;
   drawMedia();
 }
