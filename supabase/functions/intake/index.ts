@@ -9,6 +9,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
 const FREE_MAIL = /@(gmail|yahoo|hotmail|outlook|icloud|aol|live|msn|me|comcast|cox|proton|protonmail)\./i;
 const PRICE: Record<string, number> = { Starter: 2000, Standard: 3500, Full: 6000 };
+// What each package includes (same as HQ's plan defaults), used to set up the client's plan when they sign.
+const INCLUDES: Record<string, any> = { Starter: { shoot_hours: 2, videos_included: 6, photos_included: 15 }, Standard: { shoot_hours: 4, videos_included: 10, photos_included: 30 }, Full: { shoot_hours: 8, videos_included: null, photos_included: null } };
 const TZ = "America/Chicago";
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const tomorrow = () => { const d = new Date(Date.now() + 864e5); return d.toLocaleDateString("en-CA", { timeZone: TZ }); };
@@ -124,13 +126,22 @@ async function signed(d: any) {
   let filed = "";
   if (typeof pdf === "string" && pdf) filed = await fileContract(pdf, d.business || d.name, d).catch((e) => { console.error("contract filing", e); return ""; });
   await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: deal.value || PRICE[d.package] || null, last_contacted: today(),
-    next_step: `Signed the ${d.package || ""} agreement. Set up their client portal (plan, login, billing), then schedule the kickoff.` }).eq("id", deal.id);
+    next_step: `Signed the ${d.package || ""} agreement. Plan is set up. Start billing and add their portal login, then schedule the kickoff.` }).eq("id", deal.id);
+  // The agreement says which package, price and first month, so their plan is set up here too (never overwriting one HQ already has).
+  // Billing and portal logins stay a team step: this endpoint is public, so it never charges anyone or creates a login.
+  const { data: hasPlan } = await admin.from("client_plans").select("company_id").eq("company_id", companyId).maybeSingle();
+  if (!hasPlan && companyId && PRICE[d.package]) {
+    const fee = Number(String(d.monthly_fee || "").replace(/[^0-9.]/g, "")) || PRICE[d.package];
+    await admin.from("client_plans").insert({ company_id: companyId, package: d.package, monthly_price: fee, ...INCLUDES[d.package],
+      start_date: /^\d{4}-\d{2}$/.test(d.start_month || "") ? `${d.start_month}-01` : null, min_months: /month-to-month/i.test(d.agreement_version || "") ? 1 : 3,
+      status: "Active", updated_by: "Signed agreement" });
+  }
   const { data: link } = await admin.from("deal_people").select("person_id").eq("deal_id", deal.id).eq("person_id", personId).maybeSingle();
   if (!link) await admin.from("deal_people").insert({ deal_id: deal.id, person_id: personId });
   await admin.from("notes").insert({ deal_id: deal.id, company_id: companyId, person_id: personId, created_by: "Website", title: `Signed agreement (${d.package || "package"})`,
     body: [`**Signed by** ${d.name}${d.title ? ", " + d.title : ""} for ${d.business}`, `**Package:** ${d.package || ""} ${d.monthly_fee ? "(" + d.monthly_fee + ")" : ""}`, d.start_month ? `**First month:** ${d.start_month}` : "",
       d.signed_at ? `**Signed:** ${d.signed_at}` : "", d.address ? `**Address:** ${d.address}` : "", d.phone ? `**Phone:** ${d.phone}` : "", filed ? `[Signed PDF in Drive](${filed}) (Contracts / ${d.business || d.name})` : pdf ? `[Signed PDF](${pdf})` : "", d.agreement_version ? `Agreement ${d.agreement_version}` : ""].filter(Boolean).join("\n\n") });
-  await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: set up their client portal and billing, then schedule the kickoff.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
+  await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: start billing and add their portal login (plan is set up), then schedule the kickoff.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
   return { company_id: companyId, deal_id: deal.id, signed: true };
 }
 
