@@ -14,14 +14,17 @@ const INCLUDES: Record<string, any> = { Starter: { shoot_hours: 2, videos_includ
 const TZ = "America/Chicago";
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const tomorrow = () => { const d = new Date(Date.now() + 864e5); return d.toLocaleDateString("en-CA", { timeZone: TZ }); };
-const key = (s: string) => String(s || "").toLowerCase().replace(/[^a-z0-9]/g, "");
+// Business names match loosely: "Stahla Services, LLC" is the same company as "Stahla Services".
+const key = (s: string) => String(s || "").toLowerCase().replace(/\b(llc|l\.l\.c|inc|incorporated|co|company|corp|corporation|ltd|pllc|the)\b\.?/g, "").replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
 const json = (b: unknown, status = 200) => new Response(JSON.stringify(b), { status, headers: { "content-type": "application/json" } });
 
 async function findOrMakeCompany(d: any) {
   const email = String(d.email || "").toLowerCase();
   const domain = email.includes("@") && !FREE_MAIL.test(email) ? email.split("@")[1] : "";
   const { data: all } = await admin.from("companies").select("id,name,domain,address,phone");
-  const hit = (all || []).find((c: any) => (domain && (c.domain || "").toLowerCase().replace(/^www\./, "") === domain) || (d.business && key(c.name) === key(d.business)));
+  // Someone already in HQ (even on a free email like Gmail) signs for the company they're already attached to.
+  const { data: known } = email ? await admin.from("people").select("company_id").eq("email", email).not("company_id", "is", null).maybeSingle() : { data: null };
+  const hit = (all || []).find((c: any) => known && c.id === known.company_id) || (all || []).find((c: any) => (domain && (c.domain || "").toLowerCase().replace(/^www\./, "") === domain) || (d.business && key(c.name) === key(d.business)));
   if (hit) {
     const patch: any = {};
     if (!hit.domain && domain) patch.domain = domain;
