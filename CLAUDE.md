@@ -36,7 +36,7 @@ shoot booking and "View as client".
 ## How to work here
 
 - Before every push that touches `public/app.js` or `portal/portal.js`, run `node --experimental-vm-modules --no-warnings scripts/check-modules.js public/app.js portal/portal.js` and click through the changed pages (preview or a simulated browser). Plain `node --check` misses errors like a duplicate name, and one of those took the client portal down on Dec 17, 2026.
-- Netlify deploys are limited. Only put `[deploy]` in the commit message when a batch of app or portal changes is ready to go live. Database and function changes deploy through the Supabase GitHub integration without it.
+- Netlify deploys are limited: every deploy uses plan credits, and running out paused all three Storygrain sites on Dec 18, 2026. storygrain.co deploys on every push to its `main`, so batch site changes too. Only put `[deploy]` in the commit message when a batch of app or portal changes is ready to go live. Database and function changes deploy through the Supabase GitHub integration without it.
 - Never change the live database or functions by hand without the same change in this repo (`supabase/migrations/`).
 - Prefer connectors (GitHub, Supabase, Netlify) over the browser. Push through GitHub and let Netlify deploy from the repo. Never deploy by hand.
 - This repo is public. No secrets, client details or internal business notes go in it.
