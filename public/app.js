@@ -557,6 +557,33 @@ function logTouch(deal, onDone) {
   });
 }
 function confirmBox(msg) { return window.confirm(msg); }
+
+// Two records for the same business (a cold contact and a signed agreement, say): fold the other one into this one.
+async function mergeCompany(co) {
+  const all = (await q(sb.from('companies').select('id,name,domain').order('name'))).filter(c => c.id !== co.id);
+  const norm = (x) => String(x || '').toLowerCase().replace(/\b(llc|inc|co|company|corp|ltd|the)\b\.?/g, '').replace(/[^a-z0-9]/g, '');
+  const likely = all.filter(c => norm(c.name) === norm(co.name) || (co.domain && c.domain === co.domain));
+  modal(`<h2>Merge a duplicate into ${esc(co.name)}</h2>
+    <p class="muted" style="margin:4px 0 14px;font-size:14px">Pick the duplicate. Its people, deal, notes, tasks, emails, meetings, content and portal logins move here, and blank details here get filled from it. If both have a deal, the one further along is kept. Then the duplicate is deleted.</p>
+    <form id="mgf"><label for="mg-q">Duplicate company</label>
+    <input class="input" id="mg-q" list="mg-list" placeholder="Start typing a company name" autocomplete="off" required>
+    <datalist id="mg-list">${all.map(c => `<option value="${esc(c.name)}${c.domain ? ` (${esc(c.domain)})` : ''}"></option>`).join('')}</datalist>
+    ${likely.length ? `<p class="muted" style="font-size:13px;margin:8px 0 0">Looks like a match: ${likely.map(c => `<button type="button" class="link" data-pick="${esc(c.name)}${c.domain ? ` (${esc(c.domain)})` : ''}">${esc(c.name)}</button>`).join(', ')}</p>` : ''}
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Merge</button></div></form>`, (s) => {
+    $('#cx', s).onclick = () => s.remove();
+    $$('[data-pick]', s).forEach(b => b.onclick = () => { $('#mg-q', s).value = b.dataset.pick; });
+    $('#mgf', s).onsubmit = async (e) => {
+      e.preventDefault();
+      const val = $('#mg-q', s).value.trim();
+      const dup = all.find(c => `${c.name}${c.domain ? ` (${c.domain})` : ''}` === val) || all.find(c => c.name === val);
+      if (!dup) return toast('Pick a company from the list');
+      if (!confirmBox(`Merge "${dup.name}" into "${co.name}"? "${dup.name}" will be gone and everything on it will be here. This can't be undone.`)) return;
+      const { error } = await sb.rpc('merge_companies', { keep: co.id, dup: dup.id });
+      if (error) return toast(error.message);
+      s.remove(); toast('Merged'); route();
+    };
+  });
+}
 // Cmd/Ctrl + Enter sends from any text box (notes, replies, deliverable details) by submitting its form.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey) || !e.target.matches?.('textarea, input')) return;
@@ -798,7 +825,7 @@ async function companyPage(id) {
         <dt>Client group</dt><dd><input class="edit" data-f="client_group" value="${esc(co.client_group || '')}"></dd>
         <dt>About</dt><dd><textarea class="edit" data-f="description" style="min-height:120px">${esc(co.description || '')}</textarea></dd>
         ${SOCIALS.map(([k, l]) => `<dt>${l}</dt><dd><input class="edit" data-f="${k}" value="${esc(co[k] || '')}" placeholder="handle or link"></dd>`).join('')}
-      </dl><button class="link" id="delco" style="margin-top:14px;font-size:12.5px;color:var(--muted)">Delete company</button></div>
+      </dl><div class="row" style="gap:16px;margin-top:14px"><button class="link" id="mergeco" style="font-size:12.5px;color:var(--muted)">Merge a duplicate into this</button><button class="link" id="delco" style="font-size:12.5px;color:var(--muted)">Delete company</button></div></div>
     </div>
   </div>`;
   const reload = () => companyPage(id);
@@ -820,6 +847,7 @@ async function companyPage(id) {
     $('#deldeal', v).onclick = async () => { if (!confirmBox('Delete this deal? The company, people, notes and emails stay.')) return; await q(sb.from('deals').delete().eq('id', deal.id)); reload(); };
   }
   $('#ap', v).onclick = () => personForm({ company_id: id });
+  $('#mergeco', v).onclick = () => mergeCompany(co);
   $('#delco', v).onclick = () => deleteCompany(co, { people: p.length, deals: d.length, notes: notes.length, tasks: t.length, items: items.length, mails: mails.length, books: books.length, upcoming: upcoming.filter(b => b.source !== 'calendar').length, portal: !!(portal.plan || portal.users.length || co.drive_folder_id) });
   $('#enr', v).onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Looking…';
     const { data, error } = await sb.functions.invoke('enrich', { body: { id } });
