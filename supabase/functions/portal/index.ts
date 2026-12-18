@@ -80,7 +80,9 @@ function loginEmail(name: string, link: string) {
   return { html, text };
 }
 
-function welcomeEmail(name: string, company: string, link: string, home: string, due = 0) {
+function welcomeEmail(name: string, company: string, link: string, home: string, due = 0, fresh = false) {
+  // A brand-new client's portal is mostly empty until the first planning meeting, so say so.
+  const quiet = fresh ? "It'll look pretty quiet at first. After our first planning meeting, it fills in with your content calendar, shoots and everything we make for you." : "";
   // When their first invoice is already waiting, say so and how to pay it.
   const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. Bank transfer is preferred, and card works too. Whichever you use is saved for autopay, so after this it's automatic.` : "";
   const first = (name || "").split(/\s+/)[0];
@@ -92,11 +94,12 @@ function welcomeEmail(name: string, company: string, link: string, home: string,
 <tr><td style="padding:28px">
 <p style="margin:0 0 14px;font-size:16px">${first ? `Hi ${esc(first)},` : "Hi,"}</p>
 <p style="margin:0 0 14px;font-size:16px;line-height:1.5">Your Storygrain client portal for ${esc(company)} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.</p>
+${quiet ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(quiet)}</p>` : ""}
 ${pay ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(pay)}</p>` : ""}
 <p style="margin:0 0 22px"><a href="${link}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
 <p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">That button works once and expires in an hour. Any time after that, go to <a href="${home}" style="color:#2D3A33">${site}</a> and enter this email. We'll send you a fresh sign-in link. No password needed.</p>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
+  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${quiet ? `\n\n${quiet}` : ""}${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
   return { html, text };
 }
 // The team sends a new login its welcome email from HQ.
@@ -113,7 +116,8 @@ async function invite(who: any, b: any) {
   const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
   const open = plan?.stripe_customer_id ? await stripe("GET", "invoices", { customer: plan.stripe_customer_id, status: "open", limit: "5" }).catch(() => null) : null;
   const due = (open?.data || []).reduce((n: number, i: any) => n + i.amount_remaining / 100, 0);
-  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0], due);
+  const { count: pieces } = await admin.from("deliverables").select("id", { count: "exact", head: true }).eq("company_id", who.companyId);
+  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0], due, !pieces);
   await sendMail(cu.email, "Welcome to your Storygrain client portal", mail.html, mail.text);
   await admin.from("client_users").update({ invited_at: new Date().toISOString() }).eq("id", cu.id);
   return { ok: true, message: `Welcome email sent to ${cu.email}` };
@@ -615,6 +619,8 @@ async function dashboard(who: any) {
       videos: { delivered: sum(v.filter(done)), planned: sum(v), included: plan?.videos_included ?? null },
       photos: { delivered: sum(p.filter(done)), planned: sum(p), included: plan?.photos_included ?? null },
       shoot_hours: { used: pastHours, scheduled: sh.reduce((n: number, s: any) => n + Number(s.hours || 0), 0), included: plan?.shoot_hours ?? null },
+      // Shoots are a day, not hours to spend: the portal shows whether this month's shoot day is done, coming up, or not set.
+      shoot: sh.length ? (() => { const f = [...sh].sort((x: any, y: any) => x.starts_at.localeCompare(y.starts_at))[0]; return { at: f.starts_at, done: f.status === "Done" || new Date(f.starts_at) < new Date() }; })() : null,
       pieces: { delivered: m.filter(done).length, total: m.length, posted: m.filter((d: any) => d.stage === "Posted").length },
     };
   };

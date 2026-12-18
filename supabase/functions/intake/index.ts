@@ -1,7 +1,7 @@
 // Website forms into HQ (replaces the Attio sync on storygrain.co).
 //  contact        -> company + person, deal (new Lead or existing), note with their message, task for tomorrow
 //  content-check  -> same, with their answers as the note
-//  agreement      -> company's deal moves to Signed with package and value, signed PDF filed in Drive (Contracts / client), note, kickoff task
+//  agreement      -> company's deal moves to Signed with package and value, signed PDF filed in Drive (Contracts / client), note, first planning meeting task
 // Called by storygrain.co's Netlify function after Netlify has spam-checked the submission.
 // It can only do what submitting the public website forms already does, so it needs no secret.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -129,7 +129,7 @@ async function signed(d: any) {
   let filed = "";
   if (typeof pdf === "string" && pdf) filed = await fileContract(pdf, d.business || d.name, d).catch((e) => { console.error("contract filing", e); return ""; });
   await admin.from("deals").update({ stage: "Signed", package: ["Starter", "Standard", "Full"].includes(d.package) ? d.package : deal.package, value: deal.value || PRICE[d.package] || null, last_contacted: today(),
-    next_step: `Signed the ${d.package || ""} agreement. Plan is set up. Start billing and add their portal login, then schedule the kickoff.` }).eq("id", deal.id);
+    next_step: `Signed the ${d.package || ""} agreement. Plan is set up. Start billing and add their portal login, then schedule their first planning meeting (up to 90 minutes).` }).eq("id", deal.id);
   // The agreement says which package, price and first month, so their plan is set up here too (never overwriting one HQ already has).
   // Billing and portal logins stay a team step: this endpoint is public, so it never charges anyone or creates a login.
   const { data: hasPlan } = await admin.from("client_plans").select("company_id").eq("company_id", companyId).maybeSingle();
@@ -144,7 +144,7 @@ async function signed(d: any) {
   await admin.from("notes").insert({ deal_id: deal.id, company_id: companyId, person_id: personId, created_by: "Website", title: `Signed agreement (${d.package || "package"})`,
     body: [`**Signed by** ${d.name}${d.title ? ", " + d.title : ""} for ${d.business}`, `**Package:** ${d.package || ""} ${d.monthly_fee ? "(" + d.monthly_fee + ")" : ""}`, d.start_month ? `**First month:** ${d.start_month}` : "",
       d.signed_at ? `**Signed:** ${d.signed_at}` : "", d.address ? `**Address:** ${d.address}` : "", d.phone ? `**Phone:** ${d.phone}` : "", filed ? `[Signed PDF in Drive](${filed}) (Contracts / ${d.business || d.name})` : pdf ? `[Signed PDF](${pdf})` : "", d.agreement_version ? `Agreement ${d.agreement_version}` : ""].filter(Boolean).join("\n\n") });
-  await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: start billing and add their portal login (plan is set up), then schedule the kickoff.`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
+  await admin.from("tasks").insert({ title: `${d.business} signed ${d.package}: start billing and add their portal login (plan is set up), then schedule their first planning meeting (up to 90 minutes).`, due: tomorrow(), assignee: "Both", deal_id: deal.id, company_id: companyId, created_by: "Website" });
   return { company_id: companyId, deal_id: deal.id, signed: true };
 }
 
