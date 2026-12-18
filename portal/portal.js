@@ -740,25 +740,44 @@ const APPEARANCE = {
   rules: { '.Input': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Input:focus': { border: '1px solid #2D3A33', boxShadow: 'none' }, '.Tab': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Tab--selected': { borderColor: '#2D3A33', boxShadow: 'none' }, '.Label': { fontWeight: '600' } },
 };
 const FONTS = [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap' }];
+// Paying an invoice: save the card or bank account first (that turns on autopay), then pay the invoice with it.
+// Stripe can only reuse a method for future months if it's saved this way, so every payment sets up autopay too.
 async function paySheet(inv) {
   if (viewOnly()) return;
+  const saved = data.billing?.autopay;
+  const done = (d) => { toast(d.message); setTimeout(() => load(), 1500); };
   sheet(`<p class="mono muted" style="margin:0 0 6px">${inv.number ? esc(inv.number) : 'Invoice'}</p><h2>Pay ${money(inv.amount_due)}</h2>
-    <p class="muted" style="margin:4px 0 14px">Card or bank transfer. Whatever you pay with is saved for autopay, so future months pay automatically.</p>
-    <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
-    <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
-    <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`, async (bg) => {
+    ${saved ? `<p class="muted" style="margin:4px 0 14px">Pay with your <b>${esc(saved)}</b>, the method on file for autopay.</p>
+      <div class="err" id="perr"></div>
+      <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="paynow">Pay ${money(inv.amount_due)}</button></div>
+      <p class="hint" style="margin-top:12px;text-align:center"><button class="linkbtn" id="other">Use a different card or bank account</button></p>`
+    : `<p class="muted" style="margin:4px 0 14px">Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.</p>
+      <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
+      <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
+      <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`}`, async (bg) => {
     $('#cx', bg).onclick = () => bg.remove();
+    if (saved) {
+      $('#other', bg).onclick = () => { bg.remove(); data.billing.autopay = null; paySheet(inv); data.billing.autopay = saved; };
+      $('#paynow', bg).onclick = async () => {
+        const btn = $('#paynow', bg); btn.disabled = true; btn.textContent = 'Paying…'; $('#perr', bg).textContent = '';
+        try { const d = await api('pay_saved', { invoice_id: inv.id }); bg.remove(); done(d); }
+        catch (e) { $('#perr', bg).textContent = e.message; btn.disabled = false; btn.textContent = `Pay ${money(inv.amount_due)}`; }
+      };
+      return;
+    }
     try {
-      const [st, r] = await Promise.all([loadStripe(), api('pay_start', { invoice_id: inv.id })]);
+      const [st, r] = await Promise.all([loadStripe(), api('setup_start')]);
       const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
       const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account', 'card'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
       pe.on('ready', () => { $('#go', bg).disabled = false; });
       $('#go', bg).onclick = async () => {
         const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Paying…'; $('#perr', bg).textContent = '';
-        const { error, paymentIntent } = await st.confirmPayment({ elements, redirect: 'if_required', confirmParams: { return_url: HOME + '#account' } });
+        const { error, setupIntent } = await st.confirmSetup({ elements, redirect: 'if_required', confirmParams: { return_url: HOME + '#account' } });
         if (error) { $('#perr', bg).textContent = error.message; btn.disabled = false; btn.textContent = `Pay ${money(inv.amount_due)}`; return; }
-        bg.remove(); toast(paymentIntent?.status === 'processing' ? 'Payment started. Bank transfers take a few days to clear.' : 'Paid. Thank you!');
-        setTimeout(() => load(), 2500);
+        try {
+          await api('setup_done', { setup_intent: setupIntent.id });
+          const d = await api('pay_saved', { invoice_id: inv.id }); bg.remove(); done(d);
+        } catch (e2) { $('#perr', bg).textContent = e2.message; btn.disabled = false; btn.textContent = `Pay ${money(inv.amount_due)}`; }
       };
     } catch (e) { $('#pe', bg).innerHTML = ''; $('#perr', bg).innerHTML = `${esc(e.message)}${inv.pay_url ? ` <a href="${esc(inv.pay_url)}" target="_blank" rel="noopener">Pay on Stripe instead</a>` : ''}`; }
   });

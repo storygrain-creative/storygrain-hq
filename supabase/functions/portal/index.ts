@@ -316,6 +316,27 @@ async function setupDone(who: any, b: any) {
   return { ok: true, message: si.status === "processing" ? "Bank account added. It can take a day or two to verify." : "Saved. Autopay will use this from now on." };
 }
 
+// Pay an open invoice with the card or bank account saved on file (setup_done just saved it and turned on autopay).
+// Paying this way, rather than through the invoice's own payment form, is what lets Stripe keep the method for future months.
+async function paySaved(who: any, b: any) {
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
+  const inv = await stripe("GET", `invoices/${clean(b.invoice_id, 100)}`);
+  if (inv.customer !== plan.stripe_customer_id) throw new Oops("That invoice wasn't found.", 404);
+  if (inv.status === "paid") return { ok: true, status: "paid", message: "That invoice is already paid." };
+  if (inv.status !== "open") throw new Oops("That invoice can't be paid right now.");
+  const cu = await stripe("GET", `customers/${plan.stripe_customer_id}`);
+  const pm = cu.invoice_settings?.default_payment_method;
+  if (!pm) throw new Oops("Add a payment method first.");
+  try {
+    const paid = await stripe("POST", `invoices/${inv.id}/pay`, { payment_method: typeof pm === "string" ? pm : pm.id, off_session: "true" });
+    return { ok: true, status: paid.status, message: paid.status === "paid" ? "Paid. Thank you! Autopay is on for future months." : "Payment started. Bank transfers take a few days to clear. Autopay is on for future months." };
+  } catch (e) {
+    console.error("pay_saved", e);
+    throw new Oops("Your payment method is saved, but this payment didn't go through. Try again, or use a different card or bank account.");
+  }
+}
+
 // Team only: change the package price, cancel at period end, resume, or bill an add-on.
 async function billingManage(who: any, b: any) {
   if (!who.team) throw new Oops("Team only.", 403);
@@ -825,6 +846,7 @@ Deno.serve(async (req) => {
     if (b.action === "upload_done") return json(await uploadDone(who, b));
     if (b.action === "billing_portal") return json(await billingPortal(who, b));
     if (b.action === "pay_start") return json(await payStart(who, b));
+    if (b.action === "pay_saved") return json(await paySaved(who, b));
     if (b.action === "setup_start") return json(await setupStart(who));
     if (b.action === "setup_done") return json(await setupDone(who, b));
     throw new Oops("Unknown action.");
