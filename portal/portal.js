@@ -281,8 +281,7 @@ function calendarView() {
   }
   v.innerHTML = `${contentHead()}
   <div class="card cal">
-    <div class="calhead"><button class="btn ghost sm" id="cprev" aria-label="Previous month">‹</button><h2>${label}</h2><button class="btn ghost sm" id="cnext" aria-label="Next month">›</button>
-      ${calMonth !== todayStr.slice(0, 7) ? '<button class="linkbtn" id="ctoday">Today</button>' : ''}</div>
+    <div class="calhead"><h2>${label}</h2>${calMonth !== todayStr.slice(0, 7) ? '<button class="btn ghost sm today" id="ctoday">Today</button>' : ''}<button class="btn ghost sm arr" id="cprev" aria-label="Previous month">‹</button><button class="btn ghost sm arr" id="cnext" aria-label="Next month">›</button></div>
     <div class="legend mono"><span><i class="dot post"></i>Goes live</span><span><i class="dot shoot"></i>Shoot</span><span><i class="dot meeting"></i>Meeting</span></div>
     <div class="grid7 wk mono">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d) => `<span>${d}</span>`).join('')}</div>
     <div class="grid7">${cells.join('')}</div>
