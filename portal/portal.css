@@ -326,7 +326,7 @@ a.date:hover .dn{color:var(--forest)}
   .sth{width:68px;height:68px}
 }
 
-.pill.addon{background:var(--forest);color:var(--cream);font-weight:600;vertical-align:2px}
+.li .t .addtag,.item .t .addtag{display:inline-block;font-style:normal;font-size:12px;font-weight:600;color:var(--forest);background:var(--sage-soft);border-radius:999px;padding:1px 9px;margin-left:8px;vertical-align:1px;white-space:nowrap}
 
 /* content header: List / Calendar switch */
 .chead{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap}
