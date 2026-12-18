@@ -158,7 +158,7 @@ const addonAct = (d) => {
   if (inv?.status === 'paid') return `<span class="pill sage">Paid</span>`;
   return d.addon.invoice ? '' : `<span class="pill">On your next invoice</span>`;
 };
-// A row title with an optional "Updated" tag: the tag sits beside the title, and a long title wraps under itself, not under the tag.
+// A row title with an optional "Updated" tag on its own line above it, so tag, title and details share one left edge.
 const withNew = (isNew, label, titleHtml) => isNew ? `<b class="hasnew"><span class="new">${label}</span><em class="tt">${titleHtml}</em></b>` : `<b>${titleHtml}</b>`;
 const pillFor = (d) => `<span class="pill ${d.stage === 'Client review' ? 'warn' : ['Approved', 'Posted'].includes(d.stage) ? 'sage' : ''}">${esc(d.stage_label)}</span>`;
 
