@@ -455,7 +455,7 @@ async function mediaUrl(companyId: string) {
 const FOLDER_MIME = "application/vnd.google-apps.folder";
 async function media(who: any) {
   const url = await mediaUrl(who.companyId);
-  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  const { data: co } = await admin.from("companies").select("name,drive_folder_id,content_calendar_id").eq("id", who.companyId).single();
   if (!url || !co?.drive_folder_id) return { sections: [], folder_url: url };
   const tok = await gmailToken();
   const fields = "nextPageToken,files(id,name,mimeType,parents,size,modifiedTime,videoMediaMetadata(durationMillis),imageMediaMetadata(width,height))";
@@ -501,7 +501,7 @@ async function media(who: any) {
 // Only files inside this client's folder are allowed.
 async function mediaFile(who: any, b: any) {
   const id = clean(b.id, 100);
-  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  const { data: co } = await admin.from("companies").select("name,drive_folder_id,content_calendar_id").eq("id", who.companyId).single();
   if (!id || !co?.drive_folder_id) throw new Oops("That file isn't available.", 404);
   const tok = await gmailToken();
   const meta = await gdrive(tok, `${DAPI}/${id}?fields=name,mimeType,size,parents,trashed`).catch(() => null);
@@ -520,18 +520,21 @@ async function mediaFile(who: any, b: any) {
 
 // Before HQ deletes a company: stop its billing, trash its Drive folder and remove its portal sign-ins.
 // Real clients keep their Stripe customer (payment history); test clients are deleted outright.
-async function purge(who: any) {
+// Deleting a client: billing stops, Drive folders and the content calendar go, logins are removed.
+// A test client (or everything=true) also loses its Stripe customer and its signed-contract folder.
+async function purge(who: any, everything = false) {
   if (!who.team) throw new Oops("Team only.", 403);
   const done: string[] = [];
   const { data: plan } = await admin.from("client_plans").select("stripe_customer_id,stripe_subscription_id,is_test").eq("company_id", who.companyId).maybeSingle();
+  const wipe = everything || !!plan?.is_test;
   if (plan?.stripe_subscription_id && STRIPE_KEY) {
     await stripe("DELETE", `subscriptions/${plan.stripe_subscription_id}`).catch((e) => { if (!/No such subscription|canceled/i.test(String(e))) throw e; });
     done.push("billing stopped");
   }
-  if (plan?.is_test && plan.stripe_customer_id && STRIPE_KEY) {
+  if (wipe && plan?.stripe_customer_id && STRIPE_KEY) {
     await stripe("DELETE", `customers/${plan.stripe_customer_id}`).catch((e) => { if (!/No such customer/i.test(String(e))) throw e; });
   }
-  const { data: co } = await admin.from("companies").select("drive_folder_id").eq("id", who.companyId).single();
+  const { data: co } = await admin.from("companies").select("name,drive_folder_id,content_calendar_id").eq("id", who.companyId).single();
   const { data: dels } = await admin.from("deliverables").select("drive_folder_id").eq("company_id", who.companyId).not("drive_folder_id", "is", null);
   const folders = [co?.drive_folder_id, ...(dels || []).map((d: any) => d.drive_folder_id)].filter(Boolean) as string[];
   if (folders.length && (await driveReady())) {
@@ -541,6 +544,19 @@ async function purge(who: any) {
         .catch((e) => { if (!/not found/i.test(String(e))) throw new Oops("Couldn't trash their Drive folder: " + String(e).slice(0, 120), 502); });
     }
     done.push("Drive folder trashed");
+  }
+  if (co?.content_calendar_id && (await driveReady())) {
+    const tok = await gmailToken();
+    const r = await fetch(`https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(co.content_calendar_id)}`, { method: "DELETE", headers: { authorization: `Bearer ${tok}` } });
+    if (r.ok || r.status === 404 || r.status === 410) done.push("content calendar deleted");
+  }
+  if (wipe && co?.name && (await driveReady())) {
+    // Their signed-agreement folder: Contracts/<business name> in hello@'s Drive.
+    const tok = await gmailToken(), esc = (x: string) => x.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    const find = async (name: string, parent?: string) => (await gdrive(tok, `${DAPI}?fields=files(id)&q=${encodeURIComponent(`mimeType = 'application/vnd.google-apps.folder' and trashed = false and name = '${esc(name)}' and '${parent || "root"}' in parents`)}`))?.files || [];
+    for (const root of await find("Contracts")) for (const f of await find(String(co.name).replace(/[\\/:*?"<>|]+/g, " ").replace(/\s+/g, " ").trim(), root.id)) {
+      await gdrive(tok, `${DAPI}/${f.id}?fields=id`, { method: "PATCH", body: JSON.stringify({ trashed: true }) }); done.push("signed contract trashed");
+    }
   }
   const { data: users } = await admin.from("client_users").select("email").eq("company_id", who.companyId);
   const { data: team } = await admin.from("team_members").select("email");
@@ -857,6 +873,12 @@ Deno.serve(async (req) => {
   try {
     const b = await req.json().catch(() => ({}));
     if (b.action === "login") return json(await login(b));
+    // Server-side cleanup of a test client (run from the database with the cron token), same as HQ's Delete plus everything.
+    if (b.action === "purge" && req.headers.get("x-cron-token")) {
+      const { data: ct } = await admin.from("app_secrets").select("value").eq("key", "cron_token").maybeSingle();
+      if (!ct?.value || req.headers.get("x-cron-token") !== ct.value || !b.as) return json({ error: "Forbidden" }, 403);
+      return json(await purge({ team: true, companyId: String(b.as) }, true));
+    }
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
