@@ -667,7 +667,7 @@ const viewOnly = () => { if (data.viewer.team) { toast('View only. Clients do th
 
 // The 2-minute portal tour (YouTube, played right here). Pops up once on a client's first visit,
 // and lives on Home and in the request window after that.
-const TOUR_ID = 'crkHyzRK8iU';
+const TOUR_ID = 'ZhrLpDXtMX0';
 function tourSheet(first = false) {
   sheet(`<p class="mono muted" style="margin:0 0 6px">2-minute tour</p><h2>${first ? 'Welcome to your portal' : 'Portal tour'}</h2>
     <p class="muted" style="margin:6px 0 14px">${first ? 'Here’s a quick look at how everything works. ' : ''}You can watch it again anytime from Home.</p>

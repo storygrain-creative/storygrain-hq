@@ -81,7 +81,7 @@ function loginEmail(name: string, link: string) {
 }
 
 // The 2-minute portal tour on YouTube (also plays inside the portal).
-const TOUR_URL = "https://youtu.be/crkHyzRK8iU";
+const TOUR_URL = "https://youtu.be/ZhrLpDXtMX0";
 function welcomeEmail(name: string, company: string, link: string, home: string, due = 0, fresh = false) {
   // A brand-new client's portal is mostly empty until the first planning meeting, so say so.
   const quiet = fresh ? "It'll look pretty quiet at first. After our first planning meeting, it fills in with your content calendar, shoots and everything we make for you." : "";
