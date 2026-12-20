@@ -248,7 +248,7 @@ function home() {
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
   $$('[data-tour]', v).forEach((b) => b.onclick = () => tourSheet());
   // First visit: offer the tour once (the server remembers, so it doesn't come back on another device).
-  if (data.viewer.show_tour && !tourOffered) { tourOffered = true; data.viewer.show_tour = false; setTimeout(() => { if (!document.querySelector('.sheet-bg')) tourSheet(true); }, 600); }
+  if (data.viewer.show_tour && !tourOffered) { tourOffered = true; data.viewer.show_tour = false; try { localStorage.setItem(cacheKey(), JSON.stringify({ at: Date.now(), data })); } catch {} setTimeout(() => { if (!document.querySelector('.sheet-bg')) tourSheet(true); }, 600); }
 }
 
 /* ---------- content: media or calendar ---------- */
