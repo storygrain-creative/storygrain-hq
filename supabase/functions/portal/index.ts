@@ -99,10 +99,10 @@ function welcomeEmail(name: string, company: string, link: string, home: string,
 ${quiet ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(quiet)}</p>` : ""}
 ${pay ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(pay)}</p>` : ""}
 <p style="margin:0 0 22px"><a href="${link}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
-<p style="margin:0 0 18px;font-size:15px;line-height:1.5">New to the portal? <a href="${TOUR_URL}" style="color:#2D3A33;font-weight:600">Watch the 2-minute tour</a> to see how everything works.</p>
-<p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">That button works once and expires in an hour. Any time after that, go to <a href="${home}" style="color:#2D3A33">${site}</a> and enter this email. We'll send you a fresh sign-in link. No password needed.</p>
+<p style="margin:0 0 18px;font-size:13px;line-height:1.5;color:#5C6660">That button works once and expires in an hour. Any time after that, go to <a href="${home}" style="color:#2D3A33">${site}</a> and enter this email. We'll send you a fresh sign-in link. No password needed.</p>
+<p style="margin:0;font-size:15px;line-height:1.5">New to the portal? <a href="${TOUR_URL}" style="color:#2D3A33;font-weight:600">Watch the 2-minute tour</a> to see how everything works.</p>
 </td></tr></table></td></tr></table></body></html>`;
-  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${quiet ? `\n\n${quiet}` : ""}${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nNew to the portal? Here's a 2-minute tour: ${TOUR_URL}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nStorygrain Creative`;
+  const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${quiet ? `\n\n${quiet}` : ""}${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nNew to the portal? Here's a 2-minute tour: ${TOUR_URL}\n\nStorygrain Creative`;
   return { html, text };
 }
 // The team sends a new login its welcome email from HQ.
