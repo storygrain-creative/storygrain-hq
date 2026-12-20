@@ -628,7 +628,7 @@ async function dashboard(who: any) {
   const planQ = Promise.resolve(admin.from("client_plans").select("package,monthly_price,start_date,min_months,shoot_hours,videos_included,photos_included,status,end_date,is_test,stripe_customer_id,stripe_subscription_id").eq("company_id", id).maybeSingle()); // one request, shared by the plan and billing
   const billQ = planQ.then(({ data }) => billing(data)).catch((e: unknown) => { console.error(e); return { connected: true, error: true }; });
   const sideQ = Promise.all([
-    who.userId ? admin.from("client_users").select("requests_seen_at,content_seen_at").eq("id", who.userId).single() : Promise.resolve({ data: null }),
+    who.userId ? admin.from("client_users").select("requests_seen_at,content_seen_at,tour_seen_at").eq("id", who.userId).single() : Promise.resolve({ data: null }),
     shootLinks(id), mediaUrl(id),
     admin.from("bookings").select("starts_at,title,kind").eq("company_id", id).eq("status", "booked").neq("kind", "shoot"),
     !who.team && who.userId ? admin.from("client_users").update({ last_seen_at: new Date().toISOString() }).eq("id", who.userId) : null,
@@ -689,7 +689,7 @@ async function dashboard(who: any) {
   for (let i = 0; i < 6; i++) { const a = addMonths(mStart, -i); if (plan?.start_date && monthEnd(a) < plan.start_date) break; months.push(usage(a, monthEnd(a))); }
 
   return {
-    viewer: { name: who.name, email: who.email, team: !!who.team },
+    viewer: { name: who.name, email: who.email, team: !!who.team, show_tour: !who.team && !!me && !me.tour_seen_at },
     company: { name: co?.name || "" },
     plan: plan ? { package: plan.package, monthly_price: plan.monthly_price, status: plan.status, is_test: plan.is_test,
       shoot_hours: plan.shoot_hours, videos_included: plan.videos_included, photos_included: plan.photos_included,
@@ -889,7 +889,7 @@ Deno.serve(async (req) => {
     if (b.action === "invite") return json(await invite(who, b));
     if (b.action === "purge") return json(await purge(who));
     if (b.action === "seen") {
-      if (!who.team && ["content", "requests"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
+      if (!who.team && ["content", "requests", "tour"].includes(b.tab)) await admin.from("client_users").update({ [`${b.tab}_seen_at`]: new Date().toISOString() }).eq("id", who.userId);
       return json({ ok: true });
     }
     if (who.team) throw new Oops("You're viewing this client's portal as the team, so this is view only.", 403);

@@ -47,6 +47,7 @@ const ICON = {
   account: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1.5-4 4.5-6 8-6s6.5 2 8 6"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
   ask: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/>',
+  play: '<circle cx="12" cy="12" r="9"/><path d="M10.2 8.6v6.8l5.3-3.4z"/>',
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${ICON[k]}</svg>`;
 
@@ -238,12 +239,16 @@ function home() {
       <div class="quick">
         <button class="btn" data-q="Question">${icon('ask')}Ask a question</button>
         <button class="btn" data-q="Add-on">${icon('plus')}Request an add-on</button>
-        <button class="btn" data-go="files">${icon('files')}Send us files</button></div>
+        <button class="btn" data-go="files">${icon('files')}Send us files</button>
+        <button class="btn" data-tour>${icon('play')}Portal tour</button></div>
     </div></div>`;
   $$('[data-rev]', v).forEach((b) => b.onclick = () => reviewSheet(data.waiting.find((w) => w.id === b.dataset.rev)));
   $$('[data-q]', v).forEach((b) => b.onclick = () => requestSheet(b.dataset.q));
   bindPay(v);
   $$('[data-go]', v).forEach((b) => b.onclick = () => go(b.dataset.go));
+  $$('[data-tour]', v).forEach((b) => b.onclick = () => tourSheet());
+  // First visit: offer the tour once (the server remembers, so it doesn't come back on another device).
+  if (data.viewer.show_tour && !tourOffered) { tourOffered = true; data.viewer.show_tour = false; setTimeout(() => { if (!document.querySelector('.sheet-bg')) tourSheet(true); }, 600); }
 }
 
 /* ---------- content: media or calendar ---------- */
@@ -660,6 +665,20 @@ function sheet(html, bind) {
 }
 const viewOnly = () => { if (data.viewer.team) { toast('View only. Clients do this from their own login.'); return true; } return false; };
 
+// The 2-minute portal tour (YouTube, played right here). Pops up once on a client's first visit,
+// and lives on Home and in the request window after that.
+const TOUR_ID = 'crkHyzRK8iU';
+function tourSheet(first = false) {
+  sheet(`<p class="mono muted" style="margin:0 0 6px">2-minute tour</p><h2>${first ? 'Welcome to your portal' : 'Portal tour'}</h2>
+    <p class="muted" style="margin:6px 0 14px">${first ? 'Here’s a quick look at how everything works. ' : ''}You can watch it again anytime from Home.</p>
+    <div class="tourvid"><iframe src="https://www.youtube-nocookie.com/embed/${TOUR_ID}?rel=0&modestbranding=1&playsinline=1${first ? '' : '&autoplay=1'}" title="Storygrain client portal tour" allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe></div>
+    <div class="act"><button class="btn ghost" id="cx">${first ? 'Skip for now' : 'Close'}</button></div>`, (bg) => {
+    bg.querySelector('.sheet').classList.add('wide');
+    $('#cx', bg).addEventListener('click', () => bg.remove());
+  });
+  if (first) api('seen', { tab: 'tour' }).catch(() => {});
+}
+let tourOffered = false;
 function reviewSheet(w) {
   if (!w) return;
   sheet(`<p class="mono muted" style="margin:0 0 6px">${esc(w.kind)}</p><h2>${esc(w.title)}</h2>
@@ -708,7 +727,9 @@ function requestSheet(kind = 'Question') {
     <div class="rq" data-for="Question"><label for="subj">Subject</label><input class="input" id="subj" maxlength="160" placeholder="A few words"></div>
     <label for="body" id="body-l">Details</label><textarea id="body"></textarea>
     <div class="err" id="qerr"></div>
-    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send" data-submit>Send</button></div></form>`, (bg) => {
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn" id="send" data-submit>Send</button></div></form>
+    <p class="hint" style="margin:14px 0 0;text-align:center">New to the portal? <button type="button" class="linkbtn" id="tourlk" style="display:inline;margin:0">Watch the 2-minute tour</button></p>`, (bg) => {
+    $('#tourlk', bg).onclick = () => tourSheet();
     let plan = others[0]?.[0] || null;
     // Moving to a smaller package waits until the minimum term is over (agreement, section 6).
     const rank = (n) => ['Starter', 'Standard', 'Full'].indexOf(n);
