@@ -61,6 +61,10 @@ async function loadBooking(m: string | null) {
   return data;
 }
 
+// A link can be limited to a range of days (Central time), e.g. the first two weeks of a month.
+const ymdCT = (ms: number) => new Date(ms).toLocaleDateString("en-CA", { timeZone: TZ });
+const inRange = (link: any, ms: number) => { const d = ymdCT(ms); return (!link.range_start || d >= link.range_start) && (!link.range_end || d <= link.range_end); };
+
 async function openSlots(link: any, tok: string, ignore?: { start: number; end: number }) {
   const now = Date.now();
   const from = new Date(now + link.min_notice_hours * 3600e3);
@@ -88,6 +92,7 @@ async function openSlots(link: any, tok: string, ignore?: { start: number; end: 
     for (; s + dur <= new Date(w.ends_at).getTime(); s += 30 * 60e3) {
       if (s > to.getTime()) break;
       if (busy.some(([a, b]: number[]) => s < b && s + dur > a)) continue;
+      if (!inRange(link, s)) continue; // the link's own first and last day, if it has them
       slots.add(new Date(s).toISOString());
     }
   }

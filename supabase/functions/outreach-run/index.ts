@@ -37,10 +37,22 @@ function chicago(d: Date) {
   const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", weekday: "short", hour: "numeric", hour12: false }).formatToParts(d).map((x) => [x.type, x.value]));
   return { day: p.weekday as string, hour: Number(p.hour) % 24 };
 }
-const inWindow = (d: Date) => { const c = chicago(d); return !["Sat", "Sun"].includes(c.day) && c.hour >= 9 && c.hour < 17; };
+// Outreach blackout days: no sends from Dec 23 through Jan 3, or on Memorial Day, July 4 or Labor Day.
+// Waits are counted in open business days, so a follow-up due in the break keeps its spacing after it.
+function isBlackout(ymd: string) {
+  const [y, m, d] = ymd.split("-").map(Number), md = m * 100 + d;
+  if (md >= 1223 || md <= 103) return true;
+  if (m === 7 && d === 4) return true;
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  if (m === 5 && dow === 1 && d + 7 > 31) return true; // last Monday in May
+  if (m === 9 && dow === 1 && d <= 7) return true; // first Monday in September
+  return false;
+}
+const chicagoYmd = (d: Date) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Chicago" }).format(d);
+const inWindow = (d: Date) => { const c = chicago(d); return !["Sat", "Sun"].includes(c.day) && c.hour >= 9 && c.hour < 17 && !isBlackout(chicagoYmd(d)); };
 function addBusinessDays(from: Date, n: number) {
   const d = new Date(from); let added = 0;
-  while (added < n) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w !== 0 && w !== 6) added++; }
+  while (added < n) { d.setUTCDate(d.getUTCDate() + 1); const w = d.getUTCDay(); if (w !== 0 && w !== 6 && !isBlackout(d.toISOString().slice(0, 10))) added++; }
   return d;
 }
 
@@ -307,6 +319,7 @@ async function run() {
       const base = e.last_sent_at ? new Date(e.last_sent_at) : new Date(e.enrolled_at);
       const due = e.steps_sent === 0 ? new Date(base.getTime() + FIRST_SEND_DELAY_MIN * 60000) : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days);
       if (due > now) continue;
+      if (isBlackout(chicagoYmd(now))) continue; // holidays apply to every sequence
       if (seq.respect_window && !inWindow(now)) continue;
       if (e.steps_sent > 0 && !e.gmail_thread_id) { await admin.from("enrollments").update({ last_error: "Earlier steps were sent outside HQ, so there's no thread to follow up in." }).eq("id", e.id); continue; }
       if (sends >= MAX_SENDS_PER_RUN) { log.push({ queued: person.name }); continue; } // the rest go out in 5 minutes

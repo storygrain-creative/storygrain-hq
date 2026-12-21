@@ -396,3 +396,8 @@ th.sortable{cursor:pointer;user-select:none;white-space:nowrap}th.sortable:hover
 .working{animation:working 1s ease-in-out infinite;cursor:progress}
 @keyframes working{0%,100%{opacity:1}50%{opacity:.45}}
 @media (prefers-reduced-motion:reduce){.working{animation:none;opacity:.6}}
+
+/* booking link day range: two plain date fields side by side */
+.rangepick{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rangepick .input{min-width:0;max-width:100%}
+@media (max-width:420px){.rangepick{grid-template-columns:1fr}}

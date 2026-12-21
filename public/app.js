@@ -98,10 +98,29 @@ const fmtDateLong = (d) => d ? new Date(String(d).length === 10 ? d + 'T12:00:00
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
 const firstName = (n) => (n || '').replace(/^Dr\.\s+/, '').split(/[\s(]/)[0];
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
-function addBusinessDays(date, n) {
+// Outreach blackout days: no sends from Dec 23 through Jan 3, or on Memorial Day, July 4 or Labor Day.
+// Waits are counted in open business days, so a follow-up due in the break keeps its spacing after it.
+function isBlackout(ymd) {
+  const [y, m, d] = ymd.split('-').map(Number), md = m * 100 + d;
+  if (md >= 1223 || md <= 103) return true;
+  if (m === 7 && d === 4) return true;
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay();
+  if (m === 5 && dow === 1 && d + 7 > 31) return true; // last Monday in May
+  if (m === 9 && dow === 1 && d <= 7) return true; // first Monday in September
+  return false;
+}
+const ymdOf = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+function addBusinessDays(date, n, skipBlackout = false) {
   const d = new Date(date);
   let added = 0;
-  while (added < n) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6) added++; }
+  while (added < n) { d.setDate(d.getDate() + 1); const w = d.getDay(); if (w !== 0 && w !== 6 && !(skipBlackout && isBlackout(ymdOf(d)))) added++; }
+  return d;
+}
+// Moves an outreach send off a weekend or blackout day to the next open weekday at 9 AM.
+function openSendDay(at) {
+  const d = new Date(at); let moved = false;
+  while (d.getDay() === 0 || d.getDay() === 6 || isBlackout(ymdOf(d))) { d.setDate(d.getDate() + 1); moved = true; }
+  if (moved) d.setHours(9, 0, 0, 0);
   return d;
 }
 function md(src) {
@@ -142,8 +161,8 @@ function nextSend(enr, seq) {
   const steps = stepsOf(seq);
   const next = steps[enr.steps_sent];
   if (!next) return null;
-  if (!enr.last_sent_at) return { step: next, at: new Date(Math.max(Date.now(), new Date(enr.enrolled_at).getTime() + 10 * 60000)) }; // first email waits 10 min
-  return { step: next, at: addBusinessDays(enr.last_sent_at, next.wait_business_days) };
+  if (!enr.last_sent_at) return { step: next, at: openSendDay(Math.max(Date.now(), new Date(enr.enrolled_at).getTime() + 10 * 60000)) }; // first email waits 10 min
+  return { step: next, at: openSendDay(addBusinessDays(enr.last_sent_at, next.wait_business_days, true)) };
 }
 function fill(tpl, person, enr) {
   const note = (enr && enr.personal_note) || person.personal_opener || '';
@@ -1342,14 +1361,39 @@ async function schedule() {
     more.textContent = open ? 'Show less' : `See all ${winDays.length} days`;
   };
 }
-async function bookingLink(dealId, personId, personEmail, companyName) {
-  const [link] = await q(sb.from('booking_links').insert({ deal_id: dealId, person_id: personId || null, label: companyName }).select());
+// Step 1: optionally limit the link to a first and last day. Blank means every open day.
+function bookingLink(dealId, personId, personEmail, companyName) {
+  const today = ymdOf(new Date());
+  modal(`<h2>${companyName ? 'Booking link for ' + esc(companyName) : 'Booking link'}</h2><form id="brf">
+    <p class="muted" style="font-size:13px;margin:0 0 12px">Which days can they pick from? Leave both blank to offer every open day.</p>
+    <div class="rangepick"><div><label for="br-a">First day</label><input class="input" id="br-a" type="date" min="${today}"></div>
+    <div><label for="br-b">Last day</label><input class="input" id="br-b" type="date" min="${today}"></div></div>
+    <p class="muted" id="br-msg" style="font-size:12.5px;margin:8px 0 0"></p>
+    <div class="act"><button type="button" class="btn ghost" id="cx">Cancel</button><button class="btn">Make the link</button></div></form>`, (s) => {
+    const a = $('#br-a', s), b = $('#br-b', s), msg = $('#br-msg', s);
+    const say = () => {
+      if (a.value) b.min = a.value;
+      if (a.value && b.value && b.value < a.value) b.value = a.value;
+      const f = (v) => new Date(v + 'T12:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      msg.textContent = a.value && b.value ? `They'll only see times from ${f(a.value)} through ${f(b.value)}.` : a.value ? `They'll see times from ${f(a.value)} on.` : b.value ? `They'll see times through ${f(b.value)}.` : '';
+    };
+    a.onchange = b.onchange = say;
+    $('#cx', s).onclick = () => s.remove();
+    $('#brf', s).onsubmit = (e) => { e.preventDefault(); s.remove(); makeBookingLink(dealId, personId, personEmail, companyName, a.value || null, b.value || null); };
+  });
+}
+async function makeBookingLink(dealId, personId, personEmail, companyName, from, to) {
+  const row = { deal_id: dealId, person_id: personId || null, label: companyName, range_start: from, range_end: to };
+  // a link limited to later days stays open until its last day
+  if (to && new Date(to + 'T23:59') > new Date(Date.now() + 14 * 864e5)) row.expires_at = new Date(to + 'T23:59').toISOString();
+  const [link] = await q(sb.from('booking_links').insert(row).select());
   const url = MEET_URL(link.token);
   const { count } = await sb.from('availability_windows').select('id', { count: 'exact', head: true }).gte('ends_at', new Date().toISOString());
   modal(`<h2>${companyName ? 'Booking link for ' + esc(companyName) : 'Booking link'}</h2>
     ${!count ? `<p style="color:var(--error)">No open times are set yet, so the link will show nothing. <a href="#/schedule">Add times first.</a></p>` : ''}
     <input class="input" id="bl" value="${url}" readonly onclick="this.select()">
-    <p class="muted" style="font-size:13px">Works for 2 weeks. When they book, the invite goes to their calendar and the Storygrain calendar, and ${dealId ? 'this deal updates itself' : 'HQ adds their business, contact and deal (or finds the ones already there)'}.</p>
+    ${from || to ? `<p style="font-size:13px;margin:8px 0 0"><b>Days:</b> ${from ? new Date(from + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'Today'} to ${to ? new Date(to + 'T12:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : 'any open day'}</p>` : ''}
+    <p class="muted" style="font-size:13px">${row.expires_at ? 'Works through its last day' : 'Works for 2 weeks'}. When they book, the invite goes to their calendar and the Storygrain calendar, and ${dealId ? 'this deal updates itself' : 'HQ adds their business, contact and deal (or finds the ones already there)'}.</p>
     <div class="act"><a class="btn ghost" href="mailto:${esc(personEmail || '')}?subject=${encodeURIComponent('Pick a time to meet')}&body=${encodeURIComponent('Here\'s a link to grab a time that works for you: ' + url)}">Email it</a><button class="btn" id="cp">Copy link</button></div>`, (m) => {
     $('#cp', m).onclick = async () => { try { await navigator.clipboard.writeText(url); toast('Copied'); } catch { $('#bl', m).select(); } };
   });
