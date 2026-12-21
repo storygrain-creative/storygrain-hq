@@ -57,7 +57,8 @@ function addBusinessDays(from: Date, n: number) {
 }
 
 /* ---------- message building ---------- */
-const firstName = (n: string) => (n || "").replace(/^Dr\.\s+/, "").split(/[\s(]/)[0];
+// "[Company] Team" contacts are greeted as "Hi [Company] team," rather than by the first word.
+const firstName = (n: string) => /\sTeam$/i.test((n || "").trim()) ? (n || "").trim().replace(/\sTeam$/i, " team") : (n || "").replace(/^Dr\.\s+/, "").split(/[\s(]/)[0];
 function fill(tpl: string, person: any, enr: any) {
   const note = enr.personal_note || person.personal_opener || "";
   return String(tpl)

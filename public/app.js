@@ -97,7 +97,7 @@ const money = (n) => n == null ? '' : '$' + Number(n).toLocaleString('en-US', { 
 const fmtDate = (d) => d ? new Date(String(d).length === 10 ? d + 'T12:00:00' : d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
 const fmtDateLong = (d) => d ? new Date(String(d).length === 10 ? d + 'T12:00:00' : d).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }) : '';
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Chicago' });
-const firstName = (n) => (n || '').replace(/^Dr\.\s+/, '').split(/[\s(]/)[0];
+const firstName = (n) => /\sTeam$/i.test((n || '').trim()) ? (n || '').trim().replace(/\sTeam$/i, ' team') : (n || '').replace(/^Dr\.\s+/, '').split(/[\s(]/)[0];
 function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 2400); }
 // Outreach blackout days: no sends from Dec 23 through Jan 3, or on Memorial Day, July 4 or Labor Day.
 // Waits are counted in open business days, so a follow-up due in the break keeps its spacing after it.
