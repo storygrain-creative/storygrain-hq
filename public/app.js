@@ -61,7 +61,8 @@ const PACKAGES = ['Starter','Standard','Full','Website project','Undecided'];
 const PACKAGE_PRICE = { Starter: 2000, Standard: 3500, Full: 6000 };
 // Website projects are a one-time fee; the content packages are monthly.
 const isOneTime = (x) => x.package === 'Website project';
-const valOf = (x) => Number(x.value || PACKAGE_PRICE[x.package] || 0);
+// Test clients stay on the board but never count toward dollar totals.
+const valOf = (x) => x.is_test ? 0 : Number(x.value || PACKAGE_PRICE[x.package] || 0);
 function sumLabel(list) {
   const mo = list.filter(x => !isOneTime(x)).reduce((t, x) => t + valOf(x), 0);
   const once = list.filter(isOneTime).reduce((t, x) => t + valOf(x), 0);
@@ -148,7 +149,11 @@ async function q(promise) {
 const db = {
   async companies() { return q(sb.from('companies').select('*').order('name')); },
   async people() { return q(sb.from('people').select('*, companies(id,name)').order('name')); },
-  async deals() { return q(sb.from('deals').select('*, companies(id,name), deal_people(person_id, people(id,name))').order('updated_at', { ascending: false })); },
+  async deals() {
+    const [d, tests] = await Promise.all([q(sb.from('deals').select('*, companies(id,name), deal_people(person_id, people(id,name))').order('updated_at', { ascending: false })), q(sb.from('client_plans').select('company_id').eq('is_test', true))]);
+    const t = new Set((tests || []).map(x => x.company_id));
+    return d.map(x => (t.has(x.company_id) ? { ...x, is_test: true } : x));
+  },
   async tasks() { return q(sb.from('tasks').select('*, deals(id,name), companies(id,name), people(id,name)').order('due', { nullsFirst: false })); },
   async sequences() { return q(sb.from('sequences').select('*, sequence_steps(*)').order('name')); },
   async enrollments() { return q(sb.from('enrollments').select('*, people(id,name,email,personal_opener,companies(id,name)), sequences(id,name,sender)')); },
@@ -594,7 +599,7 @@ async function deals() {
     return `<div class="col" data-stage="${esc(s)}"><h3><span><i class="sdot" style="background:${STAGE_COLOR[s]}"></i>${esc(s)}</span><span class="mono">${items.length}${sum ? ' · ' + sum : ''}</span></h3>
       ${items.map((x, i) => `<div class="deal" draggable="true" data-id="${x.id}" style="animation-delay:${i * 40}ms;--sc:${STAGE_COLOR[x.stage]}">
         <b>${esc(x.name)}</b><div class="ns">${esc(x.next_step || '')}</div>
-        <div class="meta">${x.package && x.package !== 'Undecided' ? `<span class="pill sage">${esc(x.package)}</span>` : ''}${x.value ? `<span class="pill">${money(x.value)}${isOneTime(x) ? ' one-time' : '/mo'}</span>` : ''}
+        <div class="meta">${x.is_test ? '<span class="pill">Test</span>' : ''}${x.package && x.package !== 'Undecided' ? `<span class="pill sage">${esc(x.package)}</span>` : ''}${x.value ? `<span class="pill">${money(x.value)}${isOneTime(x) ? ' one-time' : '/mo'}</span>` : ''}
         <span class="mono muted" style="margin-left:auto;font-size:10.5px">${[x.brought_in_by, x.last_contacted && fmtDate(x.last_contacted)].filter(Boolean).map(esc).join(' · ')}</span></div></div>`).join('')}
     </div>`; }).join('')}</div>`;
   $('#sl').onchange = (e) => { sessionStorage.setItem('showLost', e.target.checked ? '1' : '0'); deals(); };
