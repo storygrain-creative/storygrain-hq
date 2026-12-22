@@ -392,7 +392,7 @@ Deno.serve(async (req) => {
         if (enr) {
           const ua = req.headers.get("user-agent") || "";
           const fast = enr.last_sent_at && Date.now() - new Date(enr.last_sent_at).getTime() < 90_000;
-          await admin.from("link_clicks").insert({ enrollment_id: enr.id, person_id: enr.person_id, company_id: (enr as any).people?.company_id || null, url: dest, user_agent: ua.slice(0, 300), likely_bot: !ua || BOT_UA.test(ua) || !!fast });
+          await admin.from("link_clicks").insert({ enrollment_id: enr.id, person_id: enr.person_id, company_id: (enr as any).people?.company_id || null, url: dest, user_agent: ua.slice(0, 300), likely_bot: !/Mozilla\//.test(ua) || BOT_UA.test(ua) || !!fast });
         }
       } catch { /* never block the visitor */ }
     }
