@@ -830,7 +830,7 @@ async function companies() {
 
 async function companyPage(id) {
   const v = shell('companies', 'Company');
-  const [[co], p, d, notes, t, comps, books, items, trips] = await Promise.all([
+  const [[co], p, d, notes, t, comps, books, items, trips, clicks] = await Promise.all([
     q(sb.from('companies').select('*').eq('id', id)),
     q(sb.from('people').select('*, enrollments(status,steps_sent,sequences(name))').eq('company_id', id).order('name')),
     q(sb.from('deals').select('*').eq('company_id', id).order('updated_at', { ascending: false })),
@@ -840,6 +840,7 @@ async function companyPage(id) {
     q(sb.from('bookings').select('*').eq('company_id', id).neq('status', 'removed').order('starts_at', { ascending: false })),
     q(sb.from('deliverables').select('id,stage,due,title,created_at,created_by').eq('company_id', id)),
     q(sb.from('trips').select('miles,driver,trip_date,purpose,created_at').eq('company_id', id)),
+    q(sb.from('link_clicks').select('url,clicked_at,people(name)').eq('company_id', id).eq('likely_bot', false).order('clicked_at', { ascending: false })),
   ]);
   const portal = await portalData(id);
   const hist = await q(sb.from('deal_stage_history').select('*').eq('company_id', id).order('changed_at', { ascending: false }));
@@ -892,7 +893,7 @@ async function companyPage(id) {
       <div class="o2 card"><h2>People<span class="mono">${p.length}</span><button class="btn sm ghost" id="ap" style="margin-left:8px">+ Add</button></h2>
         <table class="resp" style="border:0"><tbody>${p.map(x => `<tr class="click" data-go="#/people/${x.id}"><td style="padding-left:0"><b>${esc(x.name)}</b><div class="muted" style="font-size:12.5px">${esc(x.title || '')}</div></td>
           <td class="muted">${esc(x.email || '')}</td><td>${x.enrollments.map(e => `<span class="pill ${e.status === 'replied' ? 'dark' : ''}">${esc(e.sequences.name.replace('Cold Outreach ', ''))} · ${e.status === 'active' ? 'step ' + e.steps_sent : e.status}</span>`).join(' ')}</td></tr>`).join('') || '<tr><td class="empty">No people yet.</td></tr>'}</tbody></table></div>
-      <div class="o5">${activityCard({ notes, mails, hist, books, items, trips }, { company_id: id, deal_id: deal?.id || null })}</div>
+      <div class="o5">${activityCard({ notes, mails, hist, books, items, trips, clicks }, { company_id: id, deal_id: deal?.id || null })}</div>
     </div>
     <div class="grid">
       <div class="o3">${tasksCard(t, { company_id: id, deal_id: deal?.id || null })}</div>
@@ -958,8 +959,12 @@ async function companyPage(id) {
 
 // One timeline per company: notes, touches, email, stage moves, meetings, deliverables, miles. Newest first.
 const TOUCHES = ['Call', 'Text', 'In person', 'Social DM', 'Voicemail', 'Other'];
-function activityCard({ notes, mails, hist, books, items, trips }, link) {
+// Titles of the quick-tip pages linked from outreach emails, for click entries.
+const WATCH_PAGES = { 'first-conversation': 'Before the first conversation', 'followers': 'How many followers do you actually need?', 'already-happening': 'Your best content is already happening' };
+const clickTitle = (u) => { const slug = (String(u).match(/\/watch\/([^/?#]+)/) || [])[1]; return slug ? `Watched "${WATCH_PAGES[slug] || slug.replace(/-/g, ' ')}"` : `Clicked ${String(u).replace(/^https?:\/\//, '')}`; };
+function activityCard({ notes, mails, hist, books, items, trips, clicks = [] }, link) {
   const ev = [];
+  clicks.forEach(c => ev.push({ at: c.clicked_at, kind: 'Click', title: clickTitle(c.url), sub: (c.people?.name ? c.people.name + ' · ' : '') + 'from an outreach email' }));
   notes.forEach(n => { NOTES[n.id] = n; ev.push({ at: n.created_at, kind: TOUCHES.includes(n.title) ? 'Touch' : 'Note', title: n.title, body: md(n.body || ''), who: n.created_by, noteId: n.id }); });
   mails.forEach(m => ev.push({ at: m.sent_at, kind: m.direction === 'received' ? 'Email in' : 'Email out', title: m.subject || '(no subject)', href: gmailLink(m.gmail_thread_id),
     sub: (m.people ? m.people.name + ' · ' : '') + (m.snippet || '') + (m.source === 'outreach' ? ' · outreach' : '') }));

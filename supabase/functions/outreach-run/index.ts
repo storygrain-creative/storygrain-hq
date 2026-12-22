@@ -65,14 +65,22 @@ function fill(tpl: string, person: any, enr: any) {
     .replaceAll("{{first_name}}", firstName(person.name))
     .replaceAll("{{company}}", person.companies?.name || "your business")
     .replaceAll("{{personal_note}}", note)
-    .replaceAll("{{unsubscribe_url}}", `${FN_URL}?unsub=${enr.id}`)
+    .replaceAll("{{unsubscribe_url}}", `https://storygrain.co/unsubscribe/?id=${enr.id}`)
     .replace(/\n{3,}/g, "\n\n");
 }
+// Links to our own site (the quick-tip video pages) go through this function so HQ can log who clicked.
+// The unsubscribe link and anything off storygrain.co are left alone.
+const TRACKED = /^https:\/\/(www\.)?storygrain\.co(\/|$)/i;
+// Only the link behind the text changes; the email still shows the normal address.
+const track = (u: string, enrId?: string) => (enrId && TRACKED.test(u) && !/\/unsubscribe/i.test(u) ? `${FN_URL}?go=${enrId}&amp;u=${encodeURIComponent(u.replace(/&amp;/g, "&"))}` : u);
+// Email security scanners open every link in a message within seconds of it arriving, before a person could.
+const BOT_UA = /bot|crawl|spider|preview|scan|proofpoint|mimecast|barracuda|safelinks|microsoft office|outlook-ios|python|curl|wget|go-http|headless|java\//i;
+
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]!));
-function toHtml(text: string) {
+function toHtml(text: string, enrId?: string) {
   return text.split(/\n{2,}/).map((para) => {
-    let h = esc(para).replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, '<a href="$2">$1</a>');
-    h = h.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, '$1<a href="$2">$2</a>');
+    let h = esc(para).replace(/\[(.+?)\]\((https?:[^)\s]+)\)/g, (_m, t, u) => `<a href="${track(u, enrId)}">${t}</a>`);
+    h = h.replace(/(^|\s)(https?:\/\/[^\s<]+)/g, (_m, sp, u) => `${sp}<a href="${track(u, enrId)}">${u}</a>`);
     return `<p style="margin:0 0 14px">${h.replace(/\n/g, "<br>")}</p>`;
   }).join("");
 }
@@ -354,7 +362,7 @@ async function run() {
       // 3. send it, spaced out so Gmail stays happy
       if (sends > 0) await sleep(2500);
       const subject = fill(step.subject, person, e), body = fill(step.body, person, e);
-      const raw = b64url(mime({ fromName: seq.from_name || seq.sender, to: person.email, subject, text: toPlain(body), html: toHtml(body), inReplyTo: e.first_message_id }));
+      const raw = b64url(mime({ fromName: seq.from_name || seq.sender, to: person.email, subject, text: toPlain(body), html: toHtml(body, e.id), inReplyTo: e.first_message_id }));
       const sent = await g("messages/send", { method: "POST", body: JSON.stringify({ raw, ...(e.gmail_thread_id ? { threadId: e.gmail_thread_id } : {}) }) });
       sends++;
       let firstId = e.first_message_id;
@@ -374,11 +382,30 @@ async function run() {
 
 Deno.serve(async (req) => {
   const url = new URL(req.url);
+  const go = url.searchParams.get("go"), dest = url.searchParams.get("u") || "";
+  if (go !== null) {
+    // Only ever redirect to our own site, so this can't be used to bounce people elsewhere.
+    const target = TRACKED.test(dest) ? dest : "https://storygrain.co/";
+    if (/^[0-9a-f-]{36}$/.test(go) && TRACKED.test(dest)) {
+      try {
+        const { data: enr } = await admin.from("enrollments").select("id,person_id,last_sent_at,people(company_id)").eq("id", go).maybeSingle();
+        if (enr) {
+          const ua = req.headers.get("user-agent") || "";
+          const fast = enr.last_sent_at && Date.now() - new Date(enr.last_sent_at).getTime() < 90_000;
+          await admin.from("link_clicks").insert({ enrollment_id: enr.id, person_id: enr.person_id, company_id: (enr as any).people?.company_id || null, url: dest, user_agent: ua.slice(0, 300), likely_bot: !ua || BOT_UA.test(ua) || !!fast });
+        }
+      } catch { /* never block the visitor */ }
+    }
+    return new Response(null, { status: 302, headers: { location: target, "cache-control": "no-store" } });
+  }
   const unsub = url.searchParams.get("unsub");
   if (unsub) {
+    // Opening the link (or a scanner opening it) only shows the page on storygrain.co. Its button sends a POST here.
+    if (req.method !== "POST") return new Response(null, { status: 302, headers: { location: `https://storygrain.co/unsubscribe/?id=${encodeURIComponent(unsub)}` } });
     if (/^[0-9a-f-]{36}$/.test(unsub)) await admin.from("enrollments").update({ status: "exited", last_error: "Unsubscribed" }).eq("id", unsub);
-    return new Response(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><body style="font-family:system-ui;display:grid;place-items:center;min-height:90vh"><p>You're unsubscribed. You won't hear from us again.</p></body>`, { headers: { "content-type": "text/html; charset=utf-8" } });
+    return Response.json({ ok: true }, { headers: { "access-control-allow-origin": "https://storygrain.co" } });
   }
+
   const token = await secret("cron_token");
   if (!token || req.headers.get("x-cron-token") !== token) return new Response("Forbidden", { status: 403 });
   try { return Response.json({ ok: true, ran: new Date().toISOString(), log: await run() }); }
