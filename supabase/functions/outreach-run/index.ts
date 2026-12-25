@@ -31,6 +31,10 @@ const gmail = (token: string) => async (path: string, init: RequestInit = {}) =>
 class RateLimited extends Error { constructor() { super("Gmail asked us to slow down"); } }
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const MAX_SENDS_PER_RUN = 8;
+// At most this many outreach emails a day from hello@, spread evenly from 9 AM to 4 PM Central
+// (about 7 an hour), so a backlog never goes out in one burst that spam filters would flag.
+const DAILY_CAP = 50;
+const PACE_START_MIN = 9 * 60, PACE_END_MIN = 16 * 60;
 
 /* ---------- time rules ---------- */
 function chicago(d: Date) {
@@ -316,6 +320,23 @@ async function run() {
     .select("*, people(id,name,email,personal_opener,company_id,companies(name)), sequences(*, sequence_steps(*))")
     .eq("status", "active").order("enrolled_at");
 
+  // Oldest due first, so a backlog goes out in the order it piled up.
+  const dueOf = (e: any) => {
+    const seq = e.sequences; const step = [...(seq?.sequence_steps || [])].sort((a: any, b: any) => a.position - b.position)[e.steps_sent];
+    if (!step) return 0;
+    const base = e.last_sent_at ? new Date(e.last_sent_at) : new Date(e.enrolled_at);
+    return (e.steps_sent === 0 ? new Date(base.getTime() + FIRST_SEND_DELAY_MIN * 60000) : seq.wait_unit === "minutes" ? new Date(base.getTime() + step.wait_business_days * 60000) : addBusinessDays(base, step.wait_business_days)).getTime();
+  };
+  (enrs || []).sort((a: any, b: any) => dueOf(a) - dueOf(b));
+
+  // Today's budget so far: the share of DAILY_CAP that matches how far we are through the sending window.
+  const hm = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Chicago", hour: "numeric", minute: "numeric", hour12: false }).formatToParts(now).map((x) => [x.type, x.value]));
+  const minNow = (Number(hm.hour) % 24) * 60 + Number(hm.minute);
+  const share = Math.min(1, Math.max(0, (minNow - PACE_START_MIN + 5) / (PACE_END_MIN - PACE_START_MIN)));
+  const startOfDay = new Date(now.getTime() - minNow * 60000 - now.getUTCSeconds() * 1000);
+  const { count: sentToday } = await admin.from("emails").select("id", { count: "exact", head: true }).eq("direction", "sent").not("enrollment_id", "is", null).gte("sent_at", startOfDay.toISOString());
+  const budget = Math.max(0, Math.min(MAX_SENDS_PER_RUN, Math.ceil(DAILY_CAP * share) - (sentToday || 0)));
+
   let sends = 0;
   for (const e of enrs || []) {
     const seq = e.sequences; const person = e.people;
@@ -331,7 +352,7 @@ async function run() {
       if (isBlackout(chicagoYmd(now))) continue; // holidays apply to every sequence
       if (seq.respect_window && !inWindow(now)) continue;
       if (e.steps_sent > 0 && !e.gmail_thread_id) { await admin.from("enrollments").update({ last_error: "Earlier steps were sent outside HQ, so there's no thread to follow up in." }).eq("id", e.id); continue; }
-      if (sends >= MAX_SENDS_PER_RUN) { log.push({ queued: person.name }); continue; } // the rest go out in 5 minutes
+      if (sends >= budget) { log.push({ queued: person.name }); continue; } // daily cap and pacing: the rest wait for a later run
 
       // 2. never double send, and never follow up on a reply or bounce
       if (e.gmail_thread_id) {

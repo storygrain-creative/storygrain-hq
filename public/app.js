@@ -332,7 +332,15 @@ async function home() {
   const upcoming = active.map(e => ({ e, n: nextSend(e, seqById[e.sequence_id]) })).filter(x => x.n).sort((a, b) => a.n.at - b.n.at);
   const dueTasks = t.filter(x => !x.done).slice(0, 6);
   const byDay = {};
-  upcoming.forEach(({ n }) => { const k = n.at.toISOString().slice(0, 10); byDay[k] = (byDay[k] || 0) + 1; });
+  // Same rule as the sender: at most 50 outreach emails a day, oldest first; the rest roll to the next open weekday.
+  const OUTREACH_DAILY_CAP = 50;
+  const nextOpen = (d) => { const x = new Date(d); do { x.setDate(x.getDate() + 1); } while (x.getDay() === 0 || x.getDay() === 6 || isBlackout(ymdOf(x))); return x; };
+  let spill = null;
+  upcoming.forEach(({ n }) => {
+    let d = spill && spill > n.at ? spill : new Date(n.at);
+    while ((byDay[ymdOf(d)] || 0) >= OUTREACH_DAILY_CAP) { d = nextOpen(d); spill = d; }
+    const k = ymdOf(d); byDay[k] = (byDay[k] || 0) + 1;
+  });
   v.innerHTML = `
   ${inbound.length ? `<div class="card" style="margin-bottom:16px;border-color:var(--sage)"><h2>New inbound<span class="mono">${inbound.length} to sort</span></h2>
     <div class="rows">${inbound.map(inboundRow).join('')}</div></div>` : ''}
@@ -357,7 +365,7 @@ async function home() {
         <div class="rows">${dueTasks.map(taskRow).join('') || '<div class="empty">Nothing due.</div>'}</div></div>
       <div class="card"><h2>Next outreach sends<span class="mono">preview</span></h2>
         <div class="rows">${Object.entries(byDay).slice(0, 5).map(([day, n]) => `<div style="display:flex;justify-content:space-between"><span>${fmtDateLong(day)}</span><span class="pill">${n} email${n > 1 ? 's' : ''}</span></div>`).join('') || '<div class="empty">Nothing scheduled.</div>'}</div>
-        <p class="muted" style="font-size:12.5px;margin:10px 0 0">Only sequences switched on actually send.</p></div>
+        <p class="muted" style="font-size:12.5px;margin:10px 0 0">Only sequences switched on actually send. At most ${OUTREACH_DAILY_CAP} a day, spread from 9 to 4.</p></div>
     </div>
   </div>`;
   v.insertAdjacentHTML('afterbegin', `<div class="only-m qgrid">${[['schedule','Schedule'],['delivery','Delivery'],['mileage','Mileage'],['tasks','Tasks'],['reports','Reports'],['talking-points','Talking points','talk']].map(([k, l, ic]) => `<a class="btn ghost" href="#/${k}">${icon(ic || k)} ${l}</a>`).join('')}</div>`);
