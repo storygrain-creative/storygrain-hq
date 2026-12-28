@@ -130,7 +130,7 @@ async function syncGmail(g: any, log: any[]) {
   const startedAt = new Date().toISOString();
   const ids: string[] = []; let page: string | undefined;
   do {
-    const r = await g(`messages?q=${encodeURIComponent(`after:${since} -in:chats -in:spam -in:trash`)}&maxResults=100${page ? `&pageToken=${page}` : ""}`);
+    const r = await g(`messages?q=${encodeURIComponent(`after:${since} -in:chats -in:spam -in:trash -in:drafts`)}&maxResults=100${page ? `&pageToken=${page}` : ""}`);
     (r.messages || []).forEach((m: any) => ids.push(m.id)); page = r.nextPageToken;
   } while (page && ids.length < 600);
   if (!ids.length) { await admin.from("app_secrets").upsert({ key: "gmail_synced_at", value: startedAt }); return; }
@@ -151,6 +151,7 @@ async function syncGmail(g: any, log: any[]) {
   for (const id of ids) {
     if (seen.has(id)) continue;
     const m = await g(`messages/${id}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Subject&metadataHeaders=Auto-Submitted&metadataHeaders=Precedence&metadataHeaders=List-Id`);
+    if (m.labelIds?.includes("DRAFT")) continue; // saved drafts aren't sent mail
     const from = header(m, "From"), fromAddr = parseAddrs(from)[0] || "";
     const sent = fromAddr === TEAM;
     const others = sent ? [...parseAddrs(header(m, "To")), ...parseAddrs(header(m, "Cc"))].filter((a) => a !== TEAM) : [fromAddr];
