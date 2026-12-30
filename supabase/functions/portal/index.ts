@@ -940,6 +940,13 @@ Deno.serve(async (req) => {
       if (!ct?.value || req.headers.get("x-cron-token") !== ct.value || !b.as) return json({ error: "Forbidden" }, 403);
       return json(await purge({ team: true, companyId: String(b.as) }, true));
     }
+    // Server-side check that Stripe is set up: makes sure the packages and webhook exist and reports the mode.
+    if (b.action === "stripe_setup" && req.headers.get("x-cron-token")) {
+      const { data: ct } = await admin.from("app_secrets").select("value").eq("key", "cron_token").maybeSingle();
+      if (!ct?.value || req.headers.get("x-cron-token") !== ct.value) return json({ error: "Forbidden" }, 403);
+      const cat = await catalog();
+      return json({ live: STRIPE_KEY.includes("_live_"), card_fee_on: cardFeeOn(), packages: Object.fromEntries(Object.entries(cat).map(([k, v]) => [k, v.price])) });
+    }
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));

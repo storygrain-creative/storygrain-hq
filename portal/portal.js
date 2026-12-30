@@ -26,7 +26,7 @@ window.fetch = (u, o) => {
 };
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
 // Fallback only: the server sends the right publishable key (sandbox or live) with billing info.
-const STRIPE_PK = 'pk_test_51UiiZhRtzb4OsR01xeekZRWEkgVY9cNTqh54hg3yiqYPlbzCEehUMhDSUGv9cUflAI622ci2iBLMFxlhr8k5T6ET00PUo3g53y'; // publishable (safe in the browser); swap for the live one in January
+const STRIPE_PK = 'pk_live_51Uim06RzegFvRl5XGLMt2KFJVGAb4RH0Tu1UgeZiwowo2L0IRNHa4eMFoTo9U0ldG4LIYFilcDsGfFQIP0jQnmeq00O7OC9rCC'; // live publishable key (safe in the browser); the STRIPE_PUBLISHABLE_KEY secret overrides it if set
 const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
 const params = new URLSearchParams(location.search);
 const AS = params.get('as') || sessionStorage.getItem('sg-as') || '';
