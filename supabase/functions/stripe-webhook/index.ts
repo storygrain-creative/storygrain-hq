@@ -1,6 +1,7 @@
 // Stripe events -> HQ. Every event is checked by fetching it back from Stripe with our key,
 // so a forged request can't change anything (no webhook signing secret to manage).
 //
+// invoice.created                  -> adds the credit card fee to a monthly autopay invoice when the card on file is a credit card
 // invoice.paid                     -> note on the company
 // invoice.payment_failed           -> task + email to hello@ (real clients only)
 // customer.subscription.updated    -> plan status Ending when it's set to cancel, back to Active if resumed
@@ -38,6 +39,13 @@ function form(obj: any, prefix = "", out: string[] = []) {
   }
   return out.join("&");
 }
+// Credit card fee (surcharge). Passes Stripe's card cost (2.9% + 30 cents) to clients who pay by CREDIT card.
+// Bank payments and debit or prepaid cards never get a fee (card network rules and federal law).
+// Off until the CARD_FEE_FROM secret holds a start date (YYYY-MM-DD): Visa wants 30 days' written notice to Stripe first.
+const CARD_FEE_FROM = Deno.env.get("CARD_FEE_FROM") || "";
+const cardFeeOn = () => !!CARD_FEE_FROM && new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) >= CARD_FEE_FROM;
+const cardFee = (cents: number) => Math.round(cents * 0.029) + 30;
+const CARD_FEE_LABEL = "Credit card processing fee (2.9% + 30¢)";
 async function stripe(method: string, path: string, body?: any) {
   const r = await fetch(`https://api.stripe.com/v1/${path}${method === "GET" && body ? "?" + form(body) : ""}`, {
     method, headers: { authorization: `Bearer ${KEY}`, "content-type": "application/x-www-form-urlencoded", "stripe-version": "2025-03-31.basil" },
@@ -91,7 +99,22 @@ Deno.serve(async (req) => {
   const name = plan.companies?.name || "A client";
   const now = new Date().toISOString();
 
-  if (ev.type === "invoice.paid" && o.amount_paid > 0) {
+  if (ev.type === "invoice.created" && cardFeeOn() && !o.metadata?.card_fee_for) {
+    try {
+      const inv = await stripe("GET", `invoices/${o.id}`);
+      const subId = inv.parent?.subscription_details?.subscription || inv.subscription;
+      if (inv.status === "draft" && subId && inv.amount_due > 0 && !(inv.lines?.data || []).some((l: any) => l.description === CARD_FEE_LABEL)) {
+        const sub = await stripe("GET", `subscriptions/${typeof subId === "string" ? subId : subId.id}`);
+        let pm = inv.default_payment_method || sub.default_payment_method;
+        if (!pm) pm = (await stripe("GET", `customers/${inv.customer}`)).invoice_settings?.default_payment_method;
+        const m = pm ? (typeof pm === "string" ? await stripe("GET", `payment_methods/${pm}`) : pm) : null;
+        if (sub.collection_method === "charge_automatically" && m?.type === "card" && m.card?.funding === "credit") {
+          await stripe("POST", "invoiceitems", { customer: inv.customer, invoice: inv.id, amount: cardFee(inv.amount_due), currency: "usd", description: CARD_FEE_LABEL });
+        }
+      }
+    } catch (e) { console.error("card_fee", e); }
+  }
+  if (ev.type === "invoice.paid" && o.amount_paid > 0 && !o.metadata?.card_fee_for) {
     let auto = "";
     const subId = o.parent?.subscription_details?.subscription || o.subscription;
     if (subId) {

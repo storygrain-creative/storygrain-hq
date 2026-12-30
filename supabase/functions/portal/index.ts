@@ -138,7 +138,18 @@ const PACKAGES: Record<string, { name: string; amount: number; tier: string; des
   Full: { name: "Storygrain Full", amount: 6000, tier: "full", description: "Everything in Standard, plus videos scoped to your monthly plan, a full photo library, quarterly campaign planning, Meta and Instagram ad management, a monthly performance review, and ongoing communications counsel. 6 to 8-hour monthly shoot. Ad spend not included." },
 };
 const WEBHOOK_URL = "https://trbophwlffilglnqtgua.supabase.co/functions/v1/stripe-webhook";
-const WEBHOOK_EVENTS = ["invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted"];
+const WEBHOOK_EVENTS = ["invoice.created", "invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted"];
+// Credit card fee (surcharge). Passes Stripe's card cost (2.9% + 30 cents) to clients who pay by CREDIT card.
+// Bank payments and debit or prepaid cards never get a fee (card network rules and federal law).
+// Off until the CARD_FEE_FROM secret holds a start date (YYYY-MM-DD): Visa wants 30 days' written notice to Stripe first.
+const CARD_FEE_FROM = Deno.env.get("CARD_FEE_FROM") || "";
+const cardFeeOn = () => !!CARD_FEE_FROM && new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) >= CARD_FEE_FROM;
+const cardFee = (cents: number) => Math.round(cents * 0.029) + 30;
+const CARD_FEE_LABEL = "Credit card processing fee (2.9% + 30¢)";
+async function isCredit(pm: any) {
+  const m = typeof pm === "string" ? await stripe("GET", `payment_methods/${pm}`).catch(() => null) : pm;
+  return m?.type === "card" && m.card?.funding === "credit";
+}
 let catalogCache: Promise<Record<string, { price: string; product: string }>> | null = null;
 // Each package's product and monthly price in whichever Stripe account the key belongs to.
 function catalog() {
@@ -155,7 +166,9 @@ function catalog() {
     }
     // The webhook keeps HQ's billing in step with Stripe. It needs no signing secret (see stripe-webhook).
     const hooks = await stripe("GET", "webhook_endpoints", { limit: 50 });
-    if (!(hooks.data || []).some((h: any) => h.url === WEBHOOK_URL && h.status === "enabled")) await stripe("POST", "webhook_endpoints", { url: WEBHOOK_URL, enabled_events: WEBHOOK_EVENTS, description: "Storygrain HQ" });
+    const ours = (hooks.data || []).find((h: any) => h.url === WEBHOOK_URL && h.status === "enabled");
+    if (!ours) await stripe("POST", "webhook_endpoints", { url: WEBHOOK_URL, enabled_events: WEBHOOK_EVENTS, description: "Storygrain HQ" });
+    else if (WEBHOOK_EVENTS.some((e) => !ours.enabled_events.includes(e))) await stripe("POST", `webhook_endpoints/${ours.id}`, { enabled_events: WEBHOOK_EVENTS });
     return out;
   })().catch((err) => { catalogCache = null; throw err; });
   return catalogCache;
@@ -187,13 +200,14 @@ async function billing(plan: any) {
   ]);
   const upcoming = (pend.data || []).map((i: any) => ({ description: i.description, amount: i.amount / 100 }));
   const item = sub?.items?.data?.[0];
-  let autopay = null;
+  let autopay = null, autopayCredit = false;
   if (sub?.collection_method === "charge_automatically" && sub.default_payment_method) {
     const pm = typeof sub.default_payment_method === "string" ? await stripe("GET", `payment_methods/${sub.default_payment_method}`).catch(() => null) : sub.default_payment_method;
     autopay = pm?.card ? `${pm.card.brand[0].toUpperCase()}${pm.card.brand.slice(1)} ending ${pm.card.last4}` : pm?.us_bank_account ? `${pm.us_bank_account.bank_name || "Bank"} ending ${pm.us_bank_account.last4}` : "On";
+    autopayCredit = await isCredit(pm);
   }
   return {
-    autopay,
+    autopay, autopay_credit: autopayCredit, card_fee: cardFeeOn(),
     connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"), pk: STRIPE_PK,
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
@@ -367,8 +381,21 @@ async function paySaved(who: any, b: any) {
   const pm = cu.invoice_settings?.default_payment_method;
   if (!pm) throw new Oops("Add a payment method first.");
   try {
-    const paid = await stripe("POST", `invoices/${inv.id}/pay`, { payment_method: typeof pm === "string" ? pm : pm.id, off_session: "true" });
-    return { ok: true, status: paid.status, message: paid.status === "paid" ? "Paid. Thank you! Autopay is on for future months." : "Payment started. Bank transfers take a few days to clear. Autopay is on for future months." };
+    const pmId = typeof pm === "string" ? pm : pm.id;
+    const paid = await stripe("POST", `invoices/${inv.id}/pay`, { payment_method: pmId, off_session: "true" });
+    let feeNote = "";
+    if (paid.status === "paid" && cardFeeOn() && await isCredit(pmId)) {
+      // The fee goes on its own small invoice so the client gets a receipt that lists it separately.
+      try {
+        const amt = cardFee(inv.amount_due);
+        const fi = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "charge_automatically", pending_invoice_items_behavior: "exclude", auto_advance: "false", description: `${CARD_FEE_LABEL} for invoice ${inv.number || inv.id}`, metadata: { card_fee_for: inv.id } });
+        await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, invoice: fi.id, amount: amt, currency: "usd", description: CARD_FEE_LABEL });
+        await stripe("POST", `invoices/${fi.id}/finalize`, { auto_advance: "false" });
+        await stripe("POST", `invoices/${fi.id}/pay`, { payment_method: pmId, off_session: "true" });
+        feeNote = ` A $${(amt / 100).toFixed(2)} credit card fee was charged separately.`;
+      } catch (e) { console.error("card_fee", e); }
+    }
+    return { ok: true, status: paid.status, message: (paid.status === "paid" ? "Paid. Thank you! Autopay is on for future months." : "Payment started. Bank transfers take a few days to clear. Autopay is on for future months.") + feeNote };
   } catch (e) {
     console.error("pay_saved", e);
     throw new Oops("Your payment method is saved, but this payment didn't go through. Try again, or use a different card or bank account.");

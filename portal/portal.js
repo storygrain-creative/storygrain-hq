@@ -839,16 +839,21 @@ const APPEARANCE = {
 const FONTS = [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap' }];
 // Paying an invoice: save the card or bank account first (that turns on autopay), then pay the invoice with it.
 // Stripe can only reuse a method for future months if it's saved this way, so every payment sets up autopay too.
+// Credit cards carry a 2.9% + 30 cents fee once it's switched on; bank accounts and debit cards never do. Shown before paying.
+const cardFeeText = (dollars) => '$' + ((Math.round(Math.round(dollars * 100) * 0.029) + 30) / 100).toFixed(2);
+const feeLine = (amt) => data.billing?.card_fee ? `<p class="hint" style="margin:0 0 12px">Credit cards add a ${cardFeeText(amt)} processing fee (2.9% + 30¢). Bank accounts and debit cards have no fee.</p>` : '';
 async function paySheet(inv) {
   if (viewOnly()) return;
   const saved = data.billing?.autopay;
+  const savedFee = !!(saved && data.billing?.card_fee && data.billing?.autopay_credit);
   const done = (d) => { toast(d.message); setTimeout(() => load(), 1500); };
   sheet(`<p class="mono muted" style="margin:0 0 6px">${inv.number ? esc(inv.number) : 'Invoice'}</p><h2>Pay ${money(inv.amount_due)}</h2>
     ${saved ? `<p class="muted" style="margin:4px 0 14px">Pay with your <b>${esc(saved)}</b>, the method on file for autopay.</p>
+      ${savedFee ? `<p class="hint" style="margin:0 0 12px">This is a credit card, so a ${cardFeeText(inv.amount_due)} processing fee (2.9% + 30¢) is added. Use a bank account or debit card to avoid it.</p>` : ''}
       <div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="paynow">Pay ${money(inv.amount_due)}</button></div>
       <p class="hint" style="margin-top:12px;text-align:center"><button class="linkbtn" id="other">Use a different card or bank account</button></p>`
-    : `<p class="muted" style="margin:4px 0 14px">Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.</p>
+    : `<p class="muted" style="margin:4px 0 14px">Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.</p>${feeLine(inv.amount_due)}
       <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
       <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`}`, async (bg) => {
@@ -881,7 +886,7 @@ async function paySheet(inv) {
 }
 async function methodSheet() {
   if (viewOnly()) return;
-  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">This card or bank account is used for autopay each month.</p>
+  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">This card or bank account is used for autopay each month.</p>${data.billing?.card_fee ? '<p class="hint" style="margin:0 0 12px">Credit cards add a processing fee of 2.9% + 30¢ to each payment. Bank accounts and debit cards have no fee.</p>' : ''}
     <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
     <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Save</button></div>`, async (bg) => {
     $('#cx', bg).onclick = () => bg.remove();
