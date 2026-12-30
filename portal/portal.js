@@ -25,6 +25,7 @@ window.fetch = (u, o) => {
   busy(1); return nativeFetch(u, o).finally(() => busy(-1));
 };
 const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { storageKey: 'sg-portal', detectSessionInUrl: true, flowType: 'implicit' } });
+// Fallback only: the server sends the right publishable key (sandbox or live) with billing info.
 const STRIPE_PK = 'pk_test_51UiiZhRtzb4OsR01xeekZRWEkgVY9cNTqh54hg3yiqYPlbzCEehUMhDSUGv9cUflAI622ci2iBLMFxlhr8k5T6ET00PUo3g53y'; // publishable (safe in the browser); swap for the live one in January
 const HOME = location.origin + location.pathname.replace(/index\.html$/, '');
 const params = new URLSearchParams(location.search);
@@ -827,7 +828,7 @@ async function upload(list) {
 let stripeJs = null;
 function loadStripe() {
   if (stripeJs) return stripeJs;
-  stripeJs = new Promise((ok, fail) => { const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/'; sc.onload = () => ok(window.Stripe(STRIPE_PK)); sc.onerror = () => fail(new Error("Couldn't load payments. Check your connection.")); document.head.appendChild(sc); });
+  stripeJs = new Promise((ok, fail) => { const sc = document.createElement('script'); sc.src = 'https://js.stripe.com/v3/'; sc.onload = () => ok(window.Stripe(data.billing?.pk || STRIPE_PK)); sc.onerror = () => fail(new Error("Couldn't load payments. Check your connection.")); document.head.appendChild(sc); });
   return stripeJs;
 }
 const APPEARANCE = {

@@ -126,9 +126,40 @@ async function invite(who: any, b: any) {
   return { ok: true, message: `Welcome email sent to ${cu.email}` };
 }
 
-/* ---------- Stripe (sandbox until the LLC is set up) ---------- */
+/* ---------- Stripe ----------
+   Sandbox or live is decided only by the STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY secrets.
+   Packages are found by lookup key, and created (with the webhook) the first time a key is used,
+   so going live needs no code change: swap the two secrets and open billing once. */
 const STRIPE_KEY = Deno.env.get("STRIPE_SECRET_KEY") || "";
-const PRICE: Record<string, string> = { Starter: "price_1Uim7ZRtzb4OsR01kbHTmsIO", Standard: "price_1Uim7aRtzb4OsR01jWESW95X", Full: "price_1Uim7bRtzb4OsR01YSbVtieA" };
+const STRIPE_PK = Deno.env.get("STRIPE_PUBLISHABLE_KEY") || "";
+const PACKAGES: Record<string, { name: string; amount: number; tier: string; description: string }> = {
+  Starter: { name: "Storygrain Starter", amount: 2000, tier: "starter", description: "6 short-form videos, 15 edited photos, scripts and shot list, captions, and suggested post dates each month. 2-hour monthly shoot. You post the content yourself." },
+  Standard: { name: "Storygrain Standard", amount: 3500, tier: "standard", description: "Everything in Starter, plus 10 short-form videos and 30 edited photos total, a monthly content calendar, a monthly planning call, and scheduling and publishing to Instagram and Facebook. 4-hour monthly shoot." },
+  Full: { name: "Storygrain Full", amount: 6000, tier: "full", description: "Everything in Standard, plus videos scoped to your monthly plan, a full photo library, quarterly campaign planning, Meta and Instagram ad management, a monthly performance review, and ongoing communications counsel. 6 to 8-hour monthly shoot. Ad spend not included." },
+};
+const WEBHOOK_URL = "https://trbophwlffilglnqtgua.supabase.co/functions/v1/stripe-webhook";
+const WEBHOOK_EVENTS = ["invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted"];
+let catalogCache: Promise<Record<string, { price: string; product: string }>> | null = null;
+// Each package's product and monthly price in whichever Stripe account the key belongs to.
+function catalog() {
+  catalogCache ??= (async () => {
+    const keys = Object.values(PACKAGES).map((p) => `sg_${p.tier}_monthly`);
+    const found = await stripe("GET", "prices", { lookup_keys: keys, active: "true", limit: 10 });
+    const out: Record<string, { price: string; product: string }> = {};
+    for (const [pkg, p] of Object.entries(PACKAGES)) {
+      const hit = (found.data || []).find((x: any) => x.lookup_key === `sg_${p.tier}_monthly`);
+      if (hit) { out[pkg] = { price: hit.id, product: typeof hit.product === "string" ? hit.product : hit.product.id }; continue; }
+      const prod = await stripe("POST", "products", { name: p.name, description: p.description, type: "service", url: "https://storygrain.co/packages/", statement_descriptor: `STORYGRAIN ${p.tier.toUpperCase()}`, metadata: { tier: p.tier } });
+      const price = await stripe("POST", "prices", { product: prod.id, currency: "usd", unit_amount: p.amount * 100, recurring: { interval: "month" }, lookup_key: `sg_${p.tier}_monthly` });
+      out[pkg] = { price: price.id, product: prod.id };
+    }
+    // The webhook keeps HQ's billing in step with Stripe. It needs no signing secret (see stripe-webhook).
+    const hooks = await stripe("GET", "webhook_endpoints", { limit: 50 });
+    if (!(hooks.data || []).some((h: any) => h.url === WEBHOOK_URL && h.status === "enabled")) await stripe("POST", "webhook_endpoints", { url: WEBHOOK_URL, enabled_events: WEBHOOK_EVENTS, description: "Storygrain HQ" });
+    return out;
+  })().catch((err) => { catalogCache = null; throw err; });
+  return catalogCache;
+}
 function form(obj: any, prefix = "", out: string[] = []) {
   for (const [k, v] of Object.entries(obj)) {
     if (v === undefined || v === null) continue;
@@ -163,7 +194,7 @@ async function billing(plan: any) {
   }
   return {
     autopay,
-    connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"),
+    connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"), pk: STRIPE_PK,
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
     next_amount: item?.price?.unit_amount != null ? item.price.unit_amount / 100 + upcoming.reduce((n: number, u: any) => n + u.amount, 0) : null,
@@ -198,10 +229,10 @@ async function billingSetup(who: any, b: any) {
     customer = c.id;
     await admin.from("client_plans").update({ stripe_customer_id: customer }).eq("company_id", who.companyId);
   }
-  const listPrice = { Starter: 2000, Standard: 3500, Full: 6000 }[plan.package as string];
-  const standard = PRICE[plan.package] && Number(plan.monthly_price) === listPrice;
-  const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
-  const item = standard ? { price: PRICE[plan.package] } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
+  const cat = await catalog(), pk = cat[plan.package] || cat.Standard;
+  const standard = cat[plan.package] && Number(plan.monthly_price) === PACKAGES[plan.package]?.amount;
+  const product = pk.product;
+  const item = standard ? { price: pk.price } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
   const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"], save_default_payment_method: "on_subscription" } };
   if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
   const sub = await stripe("POST", "subscriptions", params);
@@ -413,9 +444,9 @@ async function billingManage(who: any, b: any) {
   if (!plan.stripe_subscription_id) throw new Oops("There's no subscription for this client yet.");
   const sub = await stripe("GET", `subscriptions/${plan.stripe_subscription_id}`);
   if (b.op === "sync_price") {
-    const listPrice = { Starter: 2000, Standard: 3500, Full: 6000 }[plan.package as string];
-    const product = { Starter: "prod_VkGem2B3Kezoel", Standard: "prod_VkGeHzGRW2LC4z", Full: "prod_VkGez6dhktgwyR" }[plan.package as string] || "prod_VkGeHzGRW2LC4z";
-    const item = PRICE[plan.package] && Number(plan.monthly_price) === listPrice ? { id: sub.items.data[0].id, price: PRICE[plan.package] }
+    const cat = await catalog(), pk = cat[plan.package] || cat.Standard;
+    const product = pk.product;
+    const item = cat[plan.package] && Number(plan.monthly_price) === PACKAGES[plan.package]?.amount ? { id: sub.items.data[0].id, price: pk.price }
       : { id: sub.items.data[0].id, price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
     await stripe("POST", `subscriptions/${sub.id}`, { items: [item], proration_behavior: "none" });
     return { ok: true, message: `Stripe updated. ${plan.package} at $${Number(plan.monthly_price).toLocaleString()} starts with their next bill.` };
