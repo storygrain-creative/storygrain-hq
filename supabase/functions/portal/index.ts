@@ -207,7 +207,8 @@ async function billing(plan: any) {
     autopayCredit = await isCredit(pm);
   }
   return {
-    autopay, autopay_credit: autopayCredit, card_fee: cardFeeOn(),
+    // test clients always show the fee notice, so the team can preview it before it starts for real clients
+    autopay, autopay_credit: autopayCredit, card_fee: cardFeeOn() || !!plan?.is_test,
     connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"), pk: STRIPE_PK,
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
