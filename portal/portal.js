@@ -68,7 +68,7 @@ async function api(action, body = {}) {
   if (session) headers.authorization = 'Bearer ' + session.access_token;
   const r = await fetch(SUPABASE_URL + '/functions/v1/portal', { method: 'POST', headers, body: JSON.stringify({ action, as: AS || undefined, ...body }) });
   const j = await r.json().catch(() => ({ error: 'Something went wrong. Try again.' }));
-  if (r.status === 401) { clearCache(); await sb.auth.signOut(); session = null; renderLogin('Your session ended. Sign in again.'); throw new Error('signed out'); }
+  if (r.status === 401) { clearCache(); await sb.auth.signOut(); session = null; renderLogin(/client login/.test(j.error || '') ? j.error : 'Your session ended. Sign in again.'); throw new Error('signed out'); }
   if (!r.ok) throw new Error(j.error || 'Something went wrong. Try again.');
   return j;
 }

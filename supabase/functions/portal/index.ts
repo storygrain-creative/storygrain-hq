@@ -710,6 +710,8 @@ async function caller(req: Request, as?: string) {
     return { email, name: team.name as string, companyId: co.id as string, team: true };
   }
   if (!cu || !cu.active) throw new Oops("This email doesn't have portal access. Reply to any of our emails and we'll sort it out.", 403);
+  // View as client from HQ while this browser is still signed in with a client login (like the demo's): sign out and ask for a team email.
+  if (as && cu.company_id !== as) throw new Oops("You're signed in with a client login. To view another client, sign in with your Storygrain team email.", 401);
   return { email, name: (cu.name as string) || "", companyId: cu.company_id as string, team: false, userId: cu.id as string };
 }
 
