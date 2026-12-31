@@ -19,7 +19,19 @@ const GMAIL = "https://gmail.googleapis.com/gmail/v1/users/me";
 const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 // Emails before this date were filed by hand.
 const START = "2026/12/18";
-const LABEL = "Expenses filed";
+// Regular vendors. Their receipts are filed even when the subject doesn't say "receipt", and each gets its own
+// Gmail label under "Expenses" (e.g. Expenses/Netlify). Anything else that's filed goes under Expenses/Other.
+// "only" keeps out the same vendor's marketing and login emails.
+const VENDORS: { from: RegExp; label: string; name: string; only: RegExp }[] = [
+  { from: /@(.+\.)?netlify\.com$/i, label: "Netlify", name: "Netlify", only: /payment received|receipt|invoice/i },
+  { from: /@(.+\.)?(nextinsurance|next-insurance|ergonext)\.com$/i, label: "Insurance", name: "Next Insurance", only: /insurance is active|payment|receipt|billing|charged|invoice/i },
+  { from: /@(.+\.)?google\.com$/i, label: "Google Workspace", name: "Google Workspace", only: /invoice|receipt|payment (received|confirmation)|statement/i },
+  { from: /@(.+\.)?(facebookmail|meta)\.com$/i, label: "Meta Ads", name: "Meta Ads", only: /receipt/i },
+  { from: /@(.+\.)?firespring\.com$/i, label: "Printing", name: "Firespring", only: /\$\s?[\d,]+\.\d{2}/ },
+  { from: /@(.+\.)?stripe\.com$/i, label: "Stripe", name: "Stripe", only: /^(your )?(receipt|invoice) /i },
+];
+const VENDOR_DOMAINS = "netlify.com OR nextinsurance.com OR next-insurance.com OR ergonext.com OR payments-noreply@google.com OR facebookmail.com OR firespring.com";
+const OLD_LABEL = "Expenses filed";
 
 const secret = async (k: string) => (await admin.from("app_secrets").select("value").eq("key", k).maybeSingle()).data?.value as string | undefined;
 const setSecret = (k: string, v: string) => admin.from("app_secrets").upsert({ key: k, value: v, updated_at: new Date().toISOString() });
@@ -147,10 +159,10 @@ function vendorOf(from: string, subject: string, forwarded: boolean, text = "") 
   return clean(name.replace(/,?\s*(Inc\.?|LLC|Team|Billing|Payments|Receipts|noreply|no-reply)$/i, ""), 40) || "Vendor";
 }
 
-async function fileEmails(tok: string) {
+async function fileEmails(tok: string, force?: { query: string }) {
   const { data: team } = await admin.from("team_members").select("email");
   const teamEmails = new Set((team || []).map((t: any) => String(t.email).toLowerCase()).concat(["hello@storygrain.co"]));
-  const query = `after:${START} -in:sent -in:chats -in:spam -in:trash -label:expenses-filed (subject:(receipt OR invoice OR bill OR "payment received" OR "payment confirmation" OR "payment submitted" OR "order confirmation" OR "your order") OR (from:(${[...teamEmails].join(" OR ")}) subject:receipt))`;
+  const query = force?.query ? `${force.query} -in:spam -in:trash` : `after:${START} -in:sent -in:chats -in:spam -in:trash (subject:(receipt OR invoice OR bill OR "payment received" OR "payment confirmation" OR "payment submitted" OR "order confirmation" OR "your order") OR from:(${VENDOR_DOMAINS}) OR (from:(${[...teamEmails].join(" OR ")}) subject:receipt))`;
   const ids: string[] = []; let page = "";
   do {
     const r = await g(tok, `${GMAIL}/messages?maxResults=100&q=${encodeURIComponent(query)}${page ? `&pageToken=${page}` : ""}`);
@@ -159,7 +171,6 @@ async function fileEmails(tok: string) {
   if (!ids.length) return [];
   const { data: seen } = await admin.from("expenses").select("source_id").in("source_id", ids);
   const done = new Set((seen || []).map((s: any) => s.source_id));
-  const label = await labelId(tok);
   const out: string[] = [];
   for (const id of ids.filter((x) => !done.has(x))) {
     const m = await g(tok, `${GMAIL}/messages/${id}?format=full`);
@@ -167,7 +178,9 @@ async function fileEmails(tok: string) {
     const fromEmail = (from.match(/<([^>]+)>/)?.[1] || from).toLowerCase().trim();
     const forwarded = teamEmails.has(fromEmail);
     const skip = async (why: string) => { await admin.from("expenses").insert({ source: "email", source_id: id, vendor: vendorOf(from, subject, false), description: clean(subject, 200), skipped: why }); };
+    const known = VENDORS.find((v) => v.from.test(fromEmail));
     if (!forwarded && /@storygrain\.co$/i.test(fromEmail)) { await skip("From Storygrain"); continue; }
+    if (!force && known && !known.only.test(`${subject} ${m.snippet || ""}`)) { await skip("Vendor email that isn't a receipt"); continue; }
     if (!forwarded) {
       const { count } = await admin.from("people").select("id", { count: "exact", head: true }).ilike("email", fromEmail);
       if (count) { await skip("From an HQ contact"); continue; }
@@ -177,11 +190,12 @@ async function fileEmails(tok: string) {
     const amount = amountOf(`${subject} ${m.snippet || ""} ${text}`);
     if (!forwarded && amount == null && !body.pdfs.length) { await skip("No amount or PDF"); continue; }
     const when = new Date(Number(m.internalDate || Date.now())), day = ymd(when), year = day.slice(0, 4);
-    const vendor = vendorOf(from, subject, forwarded, text);
+    const vendor = known?.name || vendorOf(from, subject, forwarded, text);
     const folder = await yearFolder(tok, year);
     const name = `${day} ${vendor}${amount != null ? " " + money(amount) : ""}.pdf`;
     // Prefer the receipt PDF when there are several (Netlify sends an invoice and a receipt).
-    const pdf = body.pdfs.find((p) => /receipt/i.test(p.name)) || body.pdfs[0];
+    // Only a PDF that is the receipt itself (not, say, a design file in a print-shop thread); otherwise the email becomes the PDF.
+    const pdf = body.pdfs.find((p) => /receipt/i.test(p.name)) || body.pdfs.find((p) => /invoice|statement|bill|order|payment/i.test(p.name));
     let bytes: Uint8Array;
     if (pdf) bytes = b64urlToBytes(pdf.data || (await g(tok, `${GMAIL}/messages/${id}/attachments/${pdf.id}`)).data);
     else {
@@ -191,16 +205,37 @@ async function fileEmails(tok: string) {
     const f = await upload(tok, name, folder, bytes, "application/pdf");
     await appendRow(tok, year, [day, vendor, amount ?? "", clean(subject, 200), f.webViewLink || "", forwarded ? "Forwarded to hello@" : "hello@ inbox"]);
     await admin.from("expenses").insert({ source: "email", source_id: id, spent_on: day, vendor, amount, description: clean(subject, 200), drive_file_id: f.id, drive_url: f.webViewLink });
-    if (label) await g(tok, `${GMAIL}/messages/${id}/modify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ addLabelIds: [label] }) }).catch(() => null);
+    await sortEmail(tok, id, known?.label || "Other");
     out.push(name);
   }
   return out;
 }
-async function labelId(tok: string) {
-  const { labels = [] } = await g(tok, `${GMAIL}/labels`);
-  const found = labels.find((l: any) => l.name === LABEL);
-  if (found) return found.id as string;
-  return (await g(tok, `${GMAIL}/labels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name: LABEL, labelListVisibility: "labelShow", messageListVisibility: "show" }) }).catch(() => ({}))).id as string | undefined;
+// Gmail labels: "Expenses" with one sub-label per vendor. Filed receipts move out of the inbox into their label.
+const labelCache = new Map<string, string>();
+async function labelFor(tok: string, name: string) {
+  if (!labelCache.size) for (const l of (await g(tok, `${GMAIL}/labels`)).labels || []) labelCache.set(l.name, l.id);
+  if (labelCache.has(name)) return labelCache.get(name)!;
+  if (name.includes("/") && !labelCache.has(name.split("/")[0])) await labelFor(tok, name.split("/")[0]);
+  const made = await g(tok, `${GMAIL}/labels`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ name, labelListVisibility: "labelShow", messageListVisibility: "show" }) });
+  labelCache.set(name, made.id);
+  return made.id as string;
+}
+async function sortEmail(tok: string, id: string, vendorLabel: string) {
+  const add = await labelFor(tok, `Expenses/${vendorLabel}`);
+  await g(tok, `${GMAIL}/messages/${id}/modify`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ addLabelIds: [add], removeLabelIds: ["INBOX"] }) }).catch((e) => console.error("label", e));
+}
+// One-time tidy: emails filed under the first version's single "Expenses filed" label move to their vendor label.
+async function retireOldLabel(tok: string) {
+  await labelFor(tok, "Expenses");
+  const old = labelCache.get(OLD_LABEL);
+  if (!old) return;
+  const r = await g(tok, `${GMAIL}/messages?labelIds=${old}&maxResults=100`);
+  for (const m of r.messages || []) {
+    const full = await g(tok, `${GMAIL}/messages/${m.id}?format=metadata&metadataHeaders=From`);
+    const fromEmail = (header(full, "from").match(/<([^>]+)>/)?.[1] || header(full, "from")).toLowerCase();
+    await sortEmail(tok, m.id, VENDORS.find((v) => v.from.test(fromEmail))?.label || "Other");
+  }
+  await g(tok, `${GMAIL}/labels/${old}`, { method: "DELETE" }).catch(() => null);
 }
 
 // ---------- Stripe fees, once a month for the month before ----------
@@ -243,7 +278,10 @@ Deno.serve(async (req) => {
   if (!ct?.value || req.headers.get("x-cron-token") !== ct.value) return json({ error: "Forbidden" }, 403);
   try {
     const tok = await googleToken();
-    const filed = await fileEmails(tok);
+    const b = await req.json().catch(() => ({}));
+    await retireOldLabel(tok).catch((e) => console.error("old label", e));
+    // A one-off backfill can name the exact emails to file with a Gmail search (team only, with the cron token).
+    const filed = await fileEmails(tok, b.query ? { query: String(b.query).slice(0, 300) } : undefined);
     const fees = await stripeFees(tok).catch((e) => { console.error("stripe fees", e); return "Stripe fees failed: " + String(e).slice(0, 120); });
     const detail = `${filed.length} receipt${filed.length === 1 ? "" : "s"} filed${fees ? `; ${fees}` : ""}`;
     await admin.from("system_status").upsert({ key: "expenses", ok: !String(fees || "").startsWith("Stripe fees failed"), detail, updated_at: new Date().toISOString() });
