@@ -149,11 +149,11 @@ textarea{min-height:110px;resize:vertical}
 
 /* sheet */
 .sheet-bg{position:fixed;inset:0;background:rgba(28,31,29,.45);z-index:50;display:flex;align-items:flex-end;justify-content:center;animation:fade .2s}
-.sheet{background:var(--cream);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:22px 20px calc(22px + var(--safe-b));max-height:92vh;overflow:auto;animation:up .25s var(--ease)}
+.sheet{background:var(--cream);width:100%;max-width:560px;border-radius:20px 20px 0 0;padding:22px 20px calc(22px + var(--safe-b));max-height:92vh;overflow:auto;animation:up .25s var(--ease);scrollbar-width:thin;scrollbar-color:rgba(45,58,51,.3) transparent;clip-path:inset(0 round 20px 20px 0 0)}
 .sheet h2{font-size:22px;font-weight:800;margin-bottom:4px}
 .sheet .act{display:flex;gap:10px;margin-top:18px}
 .sheet .act .btn{flex:1}
-@media(min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:20px}}
+@media(min-width:700px){.sheet-bg{align-items:center}.sheet{border-radius:20px;clip-path:inset(0 round 20px)}}
 @keyframes fade{from{opacity:0}}
 @keyframes up{from{transform:translateY(30px);opacity:0}}
 
