@@ -26,11 +26,11 @@ const VENDORS: { from: RegExp; label: string; name: string; only: RegExp }[] = [
   { from: /@(.+\.)?netlify\.com$/i, label: "Netlify", name: "Netlify", only: /payment received|receipt|invoice/i },
   { from: /@(.+\.)?(nextinsurance|next-insurance|ergonext)\.com$/i, label: "Insurance", name: "Next Insurance", only: /insurance is active|payment|receipt|billing|charged|invoice/i },
   { from: /@(.+\.)?google\.com$/i, label: "Google Workspace", name: "Google Workspace", only: /invoice|receipt|payment (received|confirmation)|statement/i },
-  { from: /@(.+\.)?(facebookmail|meta)\.com$/i, label: "Meta Ads", name: "Meta Ads", only: /receipt/i },
+  { from: /@(.+\.)?(facebookmail|facebook|meta)\.com$/i, label: "Meta Ads", name: "Meta Ads", only: /receipt/i },
   { from: /@(.+\.)?firespring\.com$/i, label: "Printing", name: "Firespring", only: /\$\s?[\d,]+\.\d{2}/ },
   { from: /@(.+\.)?stripe\.com$/i, label: "Stripe", name: "Stripe", only: /^(your )?(receipt|invoice) /i },
 ];
-const VENDOR_DOMAINS = "netlify.com OR nextinsurance.com OR next-insurance.com OR ergonext.com OR payments-noreply@google.com OR facebookmail.com OR firespring.com";
+const VENDOR_DOMAINS = "netlify.com OR nextinsurance.com OR next-insurance.com OR ergonext.com OR payments-noreply@google.com OR facebookmail.com OR business-updates.facebook.com OR firespring.com";
 const OLD_LABEL = "Expenses filed";
 
 const secret = async (k: string) => (await admin.from("app_secrets").select("value").eq("key", k).maybeSingle()).data?.value as string | undefined;
