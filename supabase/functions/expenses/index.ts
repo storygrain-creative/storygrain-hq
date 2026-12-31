@@ -139,14 +139,15 @@ function walk(part: any, out: { html: string; text: string; pdfs: { name: string
   return out;
 }
 const header = (m: any, name: string) => (m.payload?.headers || []).find((h: any) => h.name.toLowerCase() === name)?.value || "";
-// Emails turned into PDFs keep their words but drop images, logos, styling and layout tables' fixed widths,
-// so a receipt comes out as one or two pages instead of pages of logos.
-const compactHtml = (h: string) => h
+// Emails turned into PDFs keep only their words: no images, logos, colors or layout tables,
+// so a receipt comes out as about a page of plain text instead of pages of boxes and logos.
+const decode = (t: string) => t.replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;|&rsquo;|&lsquo;/g, "'").replace(/&#36;|&#x24;|&dollar;/gi, "$").replace(/&[a-z]+;|&#\d+;/gi, " ");
+const htmlToText = (h: string) => decode(h
   .replace(/<head[\s\S]*?<\/head>/gi, "").replace(/<(style|script|title)[\s\S]*?<\/\1>/gi, "")
-  .replace(/<img[^>]*>/gi, "").replace(/<svg[\s\S]*?<\/svg>/gi, "")
-  .replace(/\s(style|width|height|bgcolor|background|class|align|valign|cellpadding|cellspacing|border)="[^"]*"/gi, "")
-  .replace(/(<br\s*\/?>\s*){3,}/gi, "<br><br>")
-  .replace(/<p>\s*(&nbsp;|\s)*<\/p>/gi, "");
+  .replace(/<li[^>]*>/gi, "\n• ").replace(/<br\s*\/?>/gi, "\n").replace(/<\/(p|div|tr|h\d|li|table|ul|ol)>/gi, "\n")
+  .replace(/<[^>]+>/g, " "))
+  .split("\n").map((l) => l.replace(/[ \t\u00a0\u200c\u034f]+/g, " ").trim()).join("\n").replace(/\n{3,}/g, "\n\n").trim();
+const textToHtml = (t: string) => t.split(/\n{2,}/).map((p) => `<p>${p.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/\n/g, "<br>")}</p>`).join("");
 const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#36;|&#x24;|&dollar;/gi, "$").replace(/\s+/g, " ");
 // The amount charged: prefer one next to "total", "amount paid", "charged" and the like; else the largest.
 function amountOf(text: string) {
@@ -207,7 +208,7 @@ async function fileEmails(tok: string, force?: { query: string; refile?: boolean
     let bytes: Uint8Array;
     if (pdf) bytes = b64urlToBytes(pdf.data || (await g(tok, `${GMAIL}/messages/${id}/attachments/${pdf.id}`)).data);
     else {
-      const html = `<html><body><p style="font:12px Arial;color:#555">From: ${from.replace(/</g, "&lt;")}<br>Date: ${when.toLocaleString("en-US", { timeZone: TZ })}<br>Subject: ${subject.replace(/</g, "&lt;")}</p><hr><div style="font:11px Arial">${body.html ? compactHtml(body.html) : `<pre style="white-space:pre-wrap">${(body.text || m.snippet || "").replace(/</g, "&lt;")}</pre>`}</div></body></html>`;
+      const html = `<html><body><p style="font:12px Arial;color:#555">From: ${from.replace(/</g, "&lt;")}<br>Date: ${when.toLocaleString("en-US", { timeZone: TZ })}<br>Subject: ${subject.replace(/</g, "&lt;")}</p><hr><div style="font:11px Arial">${textToHtml(body.text?.trim() || (body.html ? htmlToText(body.html) : m.snippet || ""))}</div></body></html>`;
       bytes = await htmlToPdf(tok, html, folder);
     }
     if (force?.refile) {
