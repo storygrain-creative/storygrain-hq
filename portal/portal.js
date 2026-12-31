@@ -930,7 +930,7 @@ function account() {
         ${a.min_months > 1 ? `<dt>Minimum term</dt><dd>${a.min_months} months, through ${fmtLong(a.min_end)}</dd>
         <dt>After that</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>` : `<dt>Term</dt><dd>Month to month. Either of us can end it with 30 days' written notice.</dd>`}
         ${a.status !== 'Active' ? `<dt>Status</dt><dd>${esc(a.status)}${a.end_date ? ' · ends ' + fmtLong(a.end_date) : ''}</dd>` : ''}</dl>
-        <p class="hint" style="margin-top:12px">${a.min_months <= 1 ? '' : a.in_minimum ? `You're in your first ${a.min_months} months. ` : `You're past the minimum term. `}Paused months still count toward the minimum. You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
+        <p class="hint" style="margin-top:12px">${a.min_months <= 1 ? '' : (a.in_minimum ? `You're in your first ${a.min_months} months. ` : `You're past the minimum term. `) + 'Paused months still count toward the minimum. '}You own every file we make for you.</p>` : `<p class="empty">Your agreement details will show here once we start.</p>`}</div>
     </div>
     <div class="grid" style="align-content:start">
       <div class="card"><h2>Billing${bl?.set_up && bl.test ? '<span class="pill test">Test mode</span>' : ''}</h2>${p ? `<dl class="kv"><dt>Monthly</dt><dd>${money(bl?.next_amount ?? p.monthly_price)}</dd>${(bl?.set_up ? bl.next_bill : p.next_bill) ? `<dt>Next bill</dt><dd>${fmtLong(bl?.set_up ? bl.next_bill : p.next_bill)}</dd>` : ''}</dl>
