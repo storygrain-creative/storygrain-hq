@@ -15,6 +15,7 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 
 const TEAM = "hello@storygrain.co";
 const TZ = "America/Chicago";
+const PORTAL_HOME = "https://client.storygrain.co";
 const REDIRECTS = ["https://client.storygrain.co", "https://storygrain-creative.github.io/storygrain-hq"];
 const VIDEO = ["Reel", "Short video", "Long video"];
 const PHOTO = ["Photo set"];
@@ -82,11 +83,13 @@ function loginEmail(name: string, link: string) {
 
 // The 2-minute portal tour on YouTube (also plays inside the portal).
 const TOUR_URL = "https://youtu.be/ZhrLpDXtMX0";
-function welcomeEmail(name: string, company: string, link: string, home: string, due = 0, fresh = false) {
+// One plain line about how to pay, with the credit card fee once it's on (test clients always show it).
+const payLine = (feeOn: boolean) => feeOn ? "Pay by bank account at no extra cost. Credit cards add a 2.9% + 30¢ processing fee." : "Bank transfer is preferred, and card works too.";
+function welcomeEmail(name: string, company: string, link: string, home: string, due = 0, fresh = false, feeOn = false) {
   // A brand-new client's portal is mostly empty until the first planning meeting, so say so.
   const quiet = fresh ? "It'll look pretty quiet at first. After our first planning meeting, it fills in with your content calendar, shoots and everything we make for you." : "";
   // When their first invoice is already waiting, say so and how to pay it.
-  const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. Bank transfer is preferred, and card works too. Whichever you use is saved for autopay, so after this it's automatic.` : "";
+  const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. ${payLine(feeOn)} Whichever you use is saved for autopay, so after this it's automatic.` : "";
   const first = (name || "").split(/\s+/)[0];
   const site = home.replace(/^https:\/\//, "").replace(/\/$/, "");
   const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
@@ -105,6 +108,32 @@ ${pay ? `<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(pay)}</
   const text = `${first ? `Hi ${first},` : "Hi,"}\n\nYour Storygrain client portal for ${company} is ready. It's where you'll review and approve content, see what's coming up, send us files and requests, and handle billing.${quiet ? `\n\n${quiet}` : ""}${pay ? `\n\n${pay}` : ""}\n\nOpen it here (works once, expires in an hour):\n${link}\n\nAny time after that, go to ${site} and enter this email. We'll send you a fresh sign-in link. No password needed.\n\nNew to the portal? Here's a 2-minute tour: ${TOUR_URL}\n\nStorygrain Creative`;
   return { html, text };
 }
+// Stripe's own invoice emails are off, so clients only ever pay in the portal (where the card fee is shown).
+// This tells a client's active logins that a new invoice is waiting there.
+async function invoiceEmail(companyId: string, plan: any, inv: any, what: string) {
+  const { data: users } = await admin.from("client_users").select("name,email").eq("company_id", companyId).eq("active", true);
+  const amt = "$" + (inv.amount_due / 100).toLocaleString("en-US", { minimumFractionDigits: inv.amount_due % 100 ? 2 : 0 });
+  const due = inv.due_date ? new Date(inv.due_date * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "America/Chicago" }) : "";
+  const pay = payLine(cardFeeOn() || !!plan?.is_test);
+  for (const u of users || []) {
+    const first = (u.name || "").split(/\s+/)[0];
+    const hi = first && !/team$/i.test(u.name || "") ? `Hi ${first},` : "Hi,";
+    const body = `There's a new invoice in your Storygrain client portal: ${amt} for ${what}${due ? `, due ${due}` : ""}. You'll find it under Account with a Pay button.`;
+    const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#F1EDE6;padding:32px 16px"><tr><td align="center">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:480px;background:#ffffff;border-radius:14px;overflow:hidden">
+<tr><td style="background:#2D3A33;padding:22px 28px"><img src="https://storygrain.co/email/storygrain-logo.png" width="163" height="36" alt="StoryGrain" style="display:block;border:0;width:163px;height:36px"></td></tr>
+<tr><td style="padding:28px">
+<p style="margin:0 0 14px;font-size:16px">${esc(hi)}</p>
+<p style="margin:0 0 14px;font-size:16px;line-height:1.5">${esc(body)}</p>
+<p style="margin:0 0 22px;font-size:15px;line-height:1.5">${esc(pay)}</p>
+<p style="margin:0 0 18px"><a href="${PORTAL_HOME}" style="display:inline-block;background:#2D3A33;color:#F1EDE6;text-decoration:none;font-weight:600;padding:13px 22px;border-radius:999px">Open my portal</a></p>
+<p style="margin:0;font-size:13px;line-height:1.5;color:#5C6660">Sign in with this email and we'll send you a link. Questions? Just reply.</p>
+</td></tr></table></td></tr></table></body></html>`;
+    const text = `${hi}\n\n${body}\n\n${pay}\n\nOpen your portal: ${PORTAL_HOME}\n\nSign in with this email and we'll send you a link. Questions? Just reply.`;
+    await sendMail(u.email, `New Storygrain invoice: ${amt}`, html, text).catch((e) => console.error("invoice email", e));
+  }
+}
 // The team sends a new login its welcome email from HQ.
 async function invite(who: any, b: any) {
   if (!who.team) throw new Oops("Only the Storygrain team can send invites.", 403);
@@ -116,11 +145,11 @@ async function invite(who: any, b: any) {
   if (ce && !/already|registered|exists/i.test(ce.message)) throw new Error("Account: " + ce.message);
   const { data: link, error } = await admin.auth.admin.generateLink({ type: "magiclink", email: cu.email, options: { redirectTo: redirect } });
   if (error || !link?.properties?.action_link) throw new Error("Link: " + (error?.message || "no link"));
-  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id,is_test").eq("company_id", who.companyId).maybeSingle();
   const open = plan?.stripe_customer_id ? await stripe("GET", "invoices", { customer: plan.stripe_customer_id, status: "open", limit: "5" }).catch(() => null) : null;
   const due = (open?.data || []).reduce((n: number, i: any) => n + i.amount_remaining / 100, 0);
   const { count: pieces } = await admin.from("deliverables").select("id", { count: "exact", head: true }).eq("company_id", who.companyId);
-  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0], due, !pieces);
+  const mail = welcomeEmail(cu.name || "", (cu as any).companies?.name || "your business", link.properties.action_link, redirect.split("#")[0], due, !pieces, cardFeeOn() || !!plan?.is_test);
   await sendMail(cu.email, "Welcome to your Storygrain client portal", mail.html, mail.text);
   await admin.from("client_users").update({ invited_at: new Date().toISOString() }).eq("id", cu.id);
   return { ok: true, message: `Welcome email sent to ${cu.email}` };
@@ -415,8 +444,8 @@ async function billingManage(who: any, b: any) {
     const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
     if (b.when === "now") {
       const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
-      await stripe("POST", `invoices/${inv.id}/finalize`, {});
-      await stripe("POST", `invoices/${inv.id}/send`, {}).catch(() => null);
+      const fin = await stripe("POST", `invoices/${inv.id}/finalize`, {});
+      await invoiceEmail(who.companyId, plan, fin, desc);
       return { ok: true, item_id: item.id, invoice_id: inv.id, message: "Invoice sent. It's in their portal with a Pay button." };
     }
     return { ok: true, item_id: item.id, message: "Added. It'll be on their next monthly invoice." };
@@ -435,7 +464,7 @@ async function billingManage(who: any, b: any) {
       const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
       const fresh = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
       await stripe("POST", `invoices/${fresh.id}/finalize`, {});
-      await stripe("POST", `invoices/${fresh.id}/send`, {}).catch(() => null);
+      await invoiceEmail(who.companyId, plan, await stripe("GET", `invoices/${fresh.id}`), desc);
       return { ok: true, item_id: item.id, invoice_id: fresh.id, message: `Old invoice voided. A new ${dollars} invoice is in their portal.` };
     }
     if (b.item_id) {
