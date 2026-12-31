@@ -127,7 +127,7 @@ function walk(part: any, out: { html: string; text: string; pdfs: { name: string
   return out;
 }
 const header = (m: any, name: string) => (m.payload?.headers || []).find((h: any) => h.name.toLowerCase() === name)?.value || "";
-const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#36;|&dollar;/g, "$").replace(/\s+/g, " ");
+const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#36;|&#x24;|&dollar;/gi, "$").replace(/\s+/g, " ");
 // The amount charged: prefer one next to "total", "amount paid", "charged" and the like; else the largest.
 function amountOf(text: string) {
   const near = text.match(/(?:total|amount (?:paid|due|charged)|charged|paid|payment of|balance due)[^$]{0,40}\$\s?([\d,]+\.\d{2})/i);
@@ -174,7 +174,7 @@ async function fileEmails(tok: string) {
     }
     const body = walk(m.payload, { html: "", text: "", pdfs: [] });
     const text = body.text || stripHtml(body.html) || m.snippet || "";
-    const amount = amountOf(`${subject} ${text}`);
+    const amount = amountOf(`${subject} ${m.snippet || ""} ${text}`);
     if (!forwarded && amount == null && !body.pdfs.length) { await skip("No amount or PDF"); continue; }
     const when = new Date(Number(m.internalDate || Date.now())), day = ymd(when), year = day.slice(0, 4);
     const vendor = vendorOf(from, subject, forwarded, text);
