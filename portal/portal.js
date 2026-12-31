@@ -458,7 +458,7 @@ function albumInfo(a) {
   return `<div class="ainfo">${pillFor(w)}${date}${addonTag(w)}${addonAct(w)}${act}</div>`;
 }
 function drawMedia() {
-  const v = $('#v'), secs = mediaData.sections || [];
+  const v = $('#v'), secs = mediaData?.sections || [];
   if (!secs.length) {
     if (mediaFocus) { mediaFocus = null; toast("That piece's files aren't uploaded yet."); }
     v.innerHTML = `${contentHead()}${reviewCard()}<div class="card empty"><p>Nothing here yet. As we finish pieces, and when you send us files, they'll show up here. The calendar shows what's planned.</p></div>`;
