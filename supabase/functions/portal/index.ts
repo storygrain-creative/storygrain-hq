@@ -977,6 +977,18 @@ Deno.serve(async (req) => {
       const cat = await catalog();
       return json({ live: STRIPE_KEY.includes("_live_"), card_fee_on: cardFeeOn(), packages: Object.fromEntries(Object.entries(cat).map(([k, v]) => [k, v.price])) });
     }
+    // Server-side resend of the "New Storygrain invoice" email for a company's latest open invoice (also used for previews on the test client).
+    if (b.action === "invoice_email" && req.headers.get("x-cron-token")) {
+      const { data: ct } = await admin.from("app_secrets").select("value").eq("key", "cron_token").maybeSingle();
+      if (!ct?.value || req.headers.get("x-cron-token") !== ct.value || !b.as) return json({ error: "Forbidden" }, 403);
+      const { data: plan } = await admin.from("client_plans").select("*").eq("company_id", String(b.as)).maybeSingle();
+      if (!plan?.stripe_customer_id) return json({ error: "No billing for that company" }, 404);
+      const open = await stripe("GET", "invoices", { customer: plan.stripe_customer_id, status: "open", limit: "1" });
+      const inv = open?.data?.[0];
+      if (!inv) return json({ error: "No open invoice" }, 404);
+      await invoiceEmail(String(b.as), plan, inv, clean(b.what, 120) || inv.lines?.data?.[0]?.description || "your content package");
+      return json({ ok: true, invoice: inv.id, amount: inv.amount_due });
+    }
     const who = await caller(req, b.as);
     if (b.action === "dashboard") return json(await dashboard(who));
     if (b.action === "file_url") return json(await fileUrl(who, b));
