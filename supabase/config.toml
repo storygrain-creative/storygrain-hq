@@ -44,3 +44,6 @@ verify_jwt = false
 
 [functions.content-calendar]
 verify_jwt = false
+
+[functions.expenses]
+verify_jwt = false
