@@ -114,7 +114,7 @@ async function appendRow(tok: string, year: string, row: (string | number)[]) {
     ] }) });
     await setSecret(`expense_sheet_${year}`, id);
   }
-  await g(tok, `${SHEETS}/${id}/values/Expenses!A1:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values: [row] }) });
+  await g(tok, `${SHEETS}/${id}/values/Expenses!A1:append?valueInputOption=USER_ENTERED&insertDataOption=OVERWRITE`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ values: [row] }) });
 }
 
 // ---------- Gmail ----------
