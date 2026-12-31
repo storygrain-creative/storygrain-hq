@@ -114,7 +114,7 @@ async function appendRow(tok: string, year: string, row: (string | number)[]) {
     if (!f?.id || f.trashed) id = undefined;
   }
   if (!id) {
-    const made = await g(tok, SHEETS, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ properties: { title: `Expenses ${year}` }, sheets: [{ properties: { title: "Expenses", gridProperties: { frozenRowCount: 1 } } }] }) });
+    const made = await g(tok, SHEETS, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ properties: { title: `! Expenses ${year}` }, sheets: [{ properties: { title: "Expenses", gridProperties: { frozenRowCount: 1 } } }] }) });
     id = made.spreadsheetId as string;
     const folder = await yearFolder(tok, year);
     await g(tok, `${DAPI}/${id}?addParents=${folder}&removeParents=root&fields=id`, { method: "PATCH" }).catch(() => null);
@@ -139,6 +139,14 @@ function walk(part: any, out: { html: string; text: string; pdfs: { name: string
   return out;
 }
 const header = (m: any, name: string) => (m.payload?.headers || []).find((h: any) => h.name.toLowerCase() === name)?.value || "";
+// Emails turned into PDFs keep their words but drop images, logos, styling and layout tables' fixed widths,
+// so a receipt comes out as one or two pages instead of pages of logos.
+const compactHtml = (h: string) => h
+  .replace(/<head[\s\S]*?<\/head>/gi, "").replace(/<(style|script|title)[\s\S]*?<\/\1>/gi, "")
+  .replace(/<img[^>]*>/gi, "").replace(/<svg[\s\S]*?<\/svg>/gi, "")
+  .replace(/\s(style|width|height|bgcolor|background|class|align|valign|cellpadding|cellspacing|border)="[^"]*"/gi, "")
+  .replace(/(<br\s*\/?>\s*){3,}/gi, "<br><br>")
+  .replace(/<p>\s*(&nbsp;|\s)*<\/p>/gi, "");
 const stripHtml = (h: string) => h.replace(/<style[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").replace(/&#36;|&#x24;|&dollar;/gi, "$").replace(/\s+/g, " ");
 // The amount charged: prefer one next to "total", "amount paid", "charged" and the like; else the largest.
 function amountOf(text: string) {
@@ -159,7 +167,7 @@ function vendorOf(from: string, subject: string, forwarded: boolean, text = "") 
   return clean(name.replace(/,?\s*(Inc\.?|LLC|Team|Billing|Payments|Receipts|noreply|no-reply)$/i, ""), 40) || "Vendor";
 }
 
-async function fileEmails(tok: string, force?: { query: string }) {
+async function fileEmails(tok: string, force?: { query: string; refile?: boolean }) {
   const { data: team } = await admin.from("team_members").select("email");
   const teamEmails = new Set((team || []).map((t: any) => String(t.email).toLowerCase()).concat(["hello@storygrain.co"]));
   const query = force?.query ? `${force.query} -in:spam -in:trash` : `after:${START} -in:sent -in:chats -in:spam -in:trash (subject:(receipt OR invoice OR bill OR "payment received" OR "payment confirmation" OR "payment submitted" OR "order confirmation" OR "your order") OR from:(${VENDOR_DOMAINS}) OR (from:(${[...teamEmails].join(" OR ")}) subject:receipt))`;
@@ -170,7 +178,7 @@ async function fileEmails(tok: string, force?: { query: string }) {
   } while (page && ids.length < 300);
   if (!ids.length) return [];
   const { data: seen } = await admin.from("expenses").select("source_id").in("source_id", ids);
-  const done = new Set((seen || []).map((s: any) => s.source_id));
+  const done = new Set(force?.refile ? [] : (seen || []).map((s: any) => s.source_id));
   const out: string[] = [];
   for (const id of ids.filter((x) => !done.has(x))) {
     const m = await g(tok, `${GMAIL}/messages/${id}?format=full`);
@@ -199,8 +207,16 @@ async function fileEmails(tok: string, force?: { query: string }) {
     let bytes: Uint8Array;
     if (pdf) bytes = b64urlToBytes(pdf.data || (await g(tok, `${GMAIL}/messages/${id}/attachments/${pdf.id}`)).data);
     else {
-      const html = `<html><body><p style="font:12px Arial;color:#555">From: ${from.replace(/</g, "&lt;")}<br>Date: ${when.toLocaleString("en-US", { timeZone: TZ })}<br>Subject: ${subject.replace(/</g, "&lt;")}</p><hr>${body.html || `<pre style="white-space:pre-wrap">${(body.text || m.snippet || "").replace(/</g, "&lt;")}</pre>`}</body></html>`;
+      const html = `<html><body><p style="font:12px Arial;color:#555">From: ${from.replace(/</g, "&lt;")}<br>Date: ${when.toLocaleString("en-US", { timeZone: TZ })}<br>Subject: ${subject.replace(/</g, "&lt;")}</p><hr><div style="font:11px Arial">${body.html ? compactHtml(body.html) : `<pre style="white-space:pre-wrap">${(body.text || m.snippet || "").replace(/</g, "&lt;")}</pre>`}</div></body></html>`;
       bytes = await htmlToPdf(tok, html, folder);
+    }
+    if (force?.refile) {
+      // Remake the PDF of an email that's already filed: same Drive file (so links keep working), new contents.
+      const { data: row } = await admin.from("expenses").select("drive_file_id").eq("source_id", id).maybeSingle();
+      if (row?.drive_file_id) {
+        await g(tok, `${UPLOAD}/${row.drive_file_id}?uploadType=media`, { method: "PATCH", headers: { "content-type": "application/pdf" }, body: bytes });
+        out.push(name + " (remade)"); continue;
+      }
     }
     const f = await upload(tok, name, folder, bytes, "application/pdf");
     await appendRow(tok, year, [day, vendor, amount ?? "", clean(subject, 200), f.webViewLink || "", forwarded ? "Forwarded to hello@" : "hello@ inbox"]);
@@ -281,7 +297,7 @@ Deno.serve(async (req) => {
     const b = await req.json().catch(() => ({}));
     await retireOldLabel(tok).catch((e) => console.error("old label", e));
     // A one-off backfill can name the exact emails to file with a Gmail search (team only, with the cron token).
-    const filed = await fileEmails(tok, b.query ? { query: String(b.query).slice(0, 300) } : undefined);
+    const filed = await fileEmails(tok, b.query ? { query: String(b.query).slice(0, 300), refile: !!b.refile } : undefined);
     const fees = await stripeFees(tok).catch((e) => { console.error("stripe fees", e); return "Stripe fees failed: " + String(e).slice(0, 120); });
     const detail = `${filed.length} receipt${filed.length === 1 ? "" : "s"} filed${fees ? `; ${fees}` : ""}`;
     await admin.from("system_status").upsert({ key: "expenses", ok: !String(fees || "").startsWith("Stripe fees failed"), detail, updated_at: new Date().toISOString() });
