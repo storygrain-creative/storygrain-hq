@@ -44,7 +44,8 @@ function form(obj: any, prefix = "", out: string[] = []) {
 // Off until the CARD_FEE_FROM secret holds a start date (YYYY-MM-DD): Visa wants 30 days' written notice to Stripe first.
 const CARD_FEE_FROM = Deno.env.get("CARD_FEE_FROM") || "";
 const cardFeeOn = () => !!CARD_FEE_FROM && new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) >= CARD_FEE_FROM;
-const cardFee = (cents: number) => Math.round(cents * 0.029) + 30;
+// 2.9% + 30¢, never more than the 3% US cap on credit card surcharges.
+const cardFee = (cents: number) => Math.min(Math.round(cents * 0.029) + 30, Math.floor(cents * 0.03));
 const CARD_FEE_LABEL = "Credit card processing fee (2.9% + 30¢)";
 async function stripe(method: string, path: string, body?: any) {
   const r = await fetch(`https://api.stripe.com/v1/${path}${method === "GET" && body ? "?" + form(body) : ""}`, {

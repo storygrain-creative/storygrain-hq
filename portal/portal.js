@@ -840,7 +840,7 @@ const FONTS = [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Schibsted+Gro
 // Paying an invoice: save the card or bank account first (that turns on autopay), then pay the invoice with it.
 // Stripe can only reuse a method for future months if it's saved this way, so every payment sets up autopay too.
 // Credit cards carry a 2.9% + 30 cents fee once it's switched on; bank accounts and debit cards never do. Shown before paying.
-const cardFeeText = (dollars) => '$' + ((Math.round(Math.round(dollars * 100) * 0.029) + 30) / 100).toFixed(2);
+const cardFeeText = (dollars) => { const c = Math.round(dollars * 100); return '$' + (Math.min(Math.round(c * 0.029) + 30, Math.floor(c * 0.03)) / 100).toFixed(2); };
 const feeLine = (amt) => data.billing?.card_fee ? `<p class="hint" style="margin:0 0 12px">Credit cards add a ${cardFeeText(amt)} processing fee (2.9% + 30¢). Bank accounts and debit cards have no fee.</p>` : '';
 async function paySheet(inv) {
   if (viewOnly()) return;
