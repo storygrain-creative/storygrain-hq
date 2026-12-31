@@ -84,12 +84,13 @@ function loginEmail(name: string, link: string) {
 // The 2-minute portal tour on YouTube (also plays inside the portal).
 const TOUR_URL = "https://youtu.be/ZhrLpDXtMX0";
 // One plain line about how to pay, with the credit card fee once it's on (test clients always show it).
-const payLine = (feeOn: boolean) => feeOn ? "Pay by bank account at no extra cost. Credit cards add a 2.9% + 30¢ processing fee." : "Bank transfer is preferred, and card works too.";
+// Cards are only offered once the card fee is on (test clients always see them). Until then it's bank only.
+const payLine = (feeOn: boolean) => feeOn ? "Pay by bank account at no extra cost. Credit cards add a 2.9% + 30¢ processing fee." : "Payment is by bank account, with no fee. Connecting your bank takes about a minute.";
 function welcomeEmail(name: string, company: string, link: string, home: string, due = 0, fresh = false, feeOn = false) {
   // A brand-new client's portal is mostly empty until the first planning meeting, so say so.
   const quiet = fresh ? "It'll look pretty quiet at first. After our first planning meeting, it fills in with your content calendar, shoots and everything we make for you." : "";
   // When their first invoice is already waiting, say so and how to pay it.
-  const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. ${payLine(feeOn)} Whichever you use is saved for autopay, so after this it's automatic.` : "";
+  const pay = due ? `Your first invoice ($${due.toLocaleString("en-US", { maximumFractionDigits: 2 })}) is waiting in the portal under Account. ${payLine(feeOn)} ${feeOn ? "Whichever you use" : "Your bank"} is saved for autopay, so after this it's automatic.` : "";
   const first = (name || "").split(/\s+/)[0];
   const site = home.replace(/^https:\/\//, "").replace(/\/$/, "");
   const html = `<!doctype html><html><body style="margin:0;background:#F1EDE6;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;color:#1E2420">
@@ -173,6 +174,9 @@ const WEBHOOK_EVENTS = ["invoice.created", "invoice.paid", "invoice.payment_fail
 // Off until the CARD_FEE_FROM secret holds a start date (YYYY-MM-DD): Visa wants 30 days' written notice to Stripe first.
 const CARD_FEE_FROM = Deno.env.get("CARD_FEE_FROM") || "";
 const cardFeeOn = () => !!CARD_FEE_FROM && new Date().toLocaleDateString("en-CA", { timeZone: "America/Chicago" }) >= CARD_FEE_FROM;
+// Credit and debit cards are offered only when the card fee is on (or on a test client). Until then, bank account only.
+const cardsOn = (plan: any) => cardFeeOn() || !!plan?.is_test;
+const payTypes = (plan: any) => cardsOn(plan) ? ["us_bank_account", "card"] : ["us_bank_account"];
 // 2.9% + 30¢, never more than the 3% US cap on credit card surcharges.
 const cardFee = (cents: number) => Math.min(Math.round(cents * 0.029) + 30, Math.floor(cents * 0.03));
 const CARD_FEE_LABEL = "Credit card processing fee (2.9% + 30¢)";
@@ -238,7 +242,7 @@ async function billing(plan: any) {
   }
   return {
     // test clients always show the fee notice, so the team can preview it before it starts for real clients
-    autopay, autopay_credit: autopayCredit, card_fee: cardFeeOn() || !!plan?.is_test,
+    autopay, autopay_credit: autopayCredit, card_fee: cardFeeOn() || !!plan?.is_test, cards: cardsOn(plan),
     connected: true, set_up: true, test: !STRIPE_KEY.includes("_live_"), pk: STRIPE_PK,
     status: sub?.status || null,
     next_bill: item?.current_period_end && !sub?.cancel_at_period_end && sub?.status !== "canceled" ? new Date(item.current_period_end * 1000).toISOString().slice(0, 10) : null,
@@ -278,7 +282,7 @@ async function billingSetup(who: any, b: any) {
   const standard = cat[plan.package] && Number(plan.monthly_price) === PACKAGES[plan.package]?.amount;
   const product = pk.product;
   const item = standard ? { price: pk.price } : { price_data: { currency: "usd", product, unit_amount: Math.round(Number(plan.monthly_price) * 100), recurring: { interval: "month" } } };
-  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: ["card", "us_bank_account"], save_default_payment_method: "on_subscription" } };
+  const params: any = { customer, items: [item], collection_method: "send_invoice", days_until_due: 7, metadata: { hq_company_id: who.companyId }, payment_settings: { payment_method_types: payTypes(plan), save_default_payment_method: "on_subscription" } };
   if (b.start === "next_month") { params.billing_cycle_anchor_config = { day_of_month: 1 }; params.proration_behavior = "none"; }
   const sub = await stripe("POST", "subscriptions", params);
   // Stripe holds a new invoice as a draft for about an hour. "Now" means now: finalize it so it's payable right away.
@@ -383,9 +387,9 @@ async function payStart(who: any, b: any) {
 }
 // Save a new card or bank account for autopay.
 async function setupStart(who: any) {
-  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id").eq("company_id", who.companyId).maybeSingle();
+  const { data: plan } = await admin.from("client_plans").select("stripe_customer_id,is_test").eq("company_id", who.companyId).maybeSingle();
   if (!plan?.stripe_customer_id) throw new Oops("Billing isn't set up for your account yet.");
-  const si = await stripe("POST", "setup_intents", { customer: plan.stripe_customer_id, usage: "off_session", payment_method_types: ["card", "us_bank_account"] });
+  const si = await stripe("POST", "setup_intents", { customer: plan.stripe_customer_id, usage: "off_session", payment_method_types: payTypes(plan) });
   return { client_secret: si.client_secret };
 }
 async function setupDone(who: any, b: any) {
@@ -444,7 +448,7 @@ async function billingManage(who: any, b: any) {
     if (!(amount > 0) || !desc) throw new Oops("Add a description and an amount.");
     const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
     if (b.when === "now") {
-      const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
+      const inv = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: payTypes(plan) } });
       const fin = await stripe("POST", `invoices/${inv.id}/finalize`, {});
       await invoiceEmail(who.companyId, plan, fin, desc);
       return { ok: true, item_id: item.id, invoice_id: inv.id, message: "Invoice sent. It's in their portal with a Pay button." };
@@ -463,7 +467,7 @@ async function billingManage(who: any, b: any) {
       if (inv.status === "paid") throw new Oops("That invoice is already paid. Refund the difference in Stripe, or bill a new add-on for the rest.");
       if (inv.status === "open") await stripe("POST", `invoices/${inv.id}/void`, {});
       const item = await stripe("POST", "invoiceitems", { customer: plan.stripe_customer_id, amount, currency: "usd", description: desc, metadata: { hq_company_id: who.companyId } });
-      const fresh = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: ["us_bank_account", "card"] } });
+      const fresh = await stripe("POST", "invoices", { customer: plan.stripe_customer_id, collection_method: "send_invoice", days_until_due: 7, pending_invoice_items_behavior: "include", payment_settings: { payment_method_types: payTypes(plan) } });
       await stripe("POST", `invoices/${fresh.id}/finalize`, {});
       await invoiceEmail(who.companyId, plan, await stripe("GET", `invoices/${fresh.id}`), desc);
       return { ok: true, item_id: item.id, invoice_id: fresh.id, message: `Old invoice voided. A new ${dollars} invoice is in their portal.` };

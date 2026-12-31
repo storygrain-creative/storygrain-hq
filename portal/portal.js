@@ -853,7 +853,7 @@ async function paySheet(inv) {
       <div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="paynow">Pay ${money(inv.amount_due)}</button></div>
       <p class="hint" style="margin-top:12px;text-align:center"><button class="linkbtn" id="other">Use a different card or bank account</button></p>`
-    : `<p class="muted" style="margin:4px 0 14px">Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.</p>${feeLine(inv.amount_due)}
+    : `<p class="muted" style="margin:4px 0 14px">${data.billing?.cards === false ? 'Payment is by bank account, with no fee. Your bank is saved for autopay, so future months pay automatically.' : 'Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.'}</p>${feeLine(inv.amount_due)}
       <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
       <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`}`, async (bg) => {
@@ -886,7 +886,7 @@ async function paySheet(inv) {
 }
 async function methodSheet() {
   if (viewOnly()) return;
-  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">This card or bank account is used for autopay each month.</p>${data.billing?.card_fee ? '<p class="hint" style="margin:0 0 12px">Credit cards add a processing fee of 2.9% + 30¢ to each payment. Bank accounts and debit cards have no fee.</p>' : ''}
+  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">${data.billing?.cards === false ? 'This bank account is used for autopay each month.' : 'This card or bank account is used for autopay each month.'}</p>${data.billing?.card_fee ? '<p class="hint" style="margin:0 0 12px">Credit cards add a processing fee of 2.9% + 30¢ to each payment. Bank accounts and debit cards have no fee.</p>' : ''}
     <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
     <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Save</button></div>`, async (bg) => {
     $('#cx', bg).onclick = () => bg.remove();
