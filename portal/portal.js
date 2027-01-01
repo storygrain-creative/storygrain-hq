@@ -837,23 +837,18 @@ const APPEARANCE = {
   rules: { '.Input': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Input:focus': { border: '1px solid #2D3A33', boxShadow: 'none' }, '.Tab': { border: '1px solid #DAD4C8', boxShadow: 'none' }, '.Tab--selected': { borderColor: '#2D3A33', boxShadow: 'none' }, '.Label': { fontWeight: '600' } },
 };
 const FONTS = [{ cssSrc: 'https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600&display=swap' }];
-// Paying an invoice: save the card or bank account first (that turns on autopay), then pay the invoice with it.
+// Paying an invoice: save the bank account first (that turns on autopay), then pay the invoice with it. Bank only, no cards.
 // Stripe can only reuse a method for future months if it's saved this way, so every payment sets up autopay too.
-// Credit cards carry a 2.9% + 30 cents fee once it's switched on; bank accounts and debit cards never do. Shown before paying.
-const cardFeeText = (dollars) => { const c = Math.round(dollars * 100); return '$' + (Math.min(Math.round(c * 0.029) + 30, Math.floor(c * 0.03)) / 100).toFixed(2); };
-const feeLine = (amt) => data.billing?.card_fee ? `<p class="hint" style="margin:0 0 12px">Credit cards add a ${cardFeeText(amt)} processing fee (2.9% + 30¢). Bank accounts and debit cards have no fee.</p>` : '';
 async function paySheet(inv) {
   if (viewOnly()) return;
   const saved = data.billing?.autopay;
-  const savedFee = !!(saved && data.billing?.card_fee && data.billing?.autopay_credit);
   const done = (d) => { toast(d.message); setTimeout(() => load(), 1500); };
   sheet(`<p class="mono muted" style="margin:0 0 6px">${inv.number ? esc(inv.number) : 'Invoice'}</p><h2>Pay ${money(inv.amount_due)}</h2>
     ${saved ? `<p class="muted" style="margin:4px 0 14px">Pay with your <b>${esc(saved)}</b>, the method on file for autopay.</p>
-      ${savedFee ? `<p class="hint" style="margin:0 0 12px">This is a credit card, so a ${cardFeeText(inv.amount_due)} processing fee (2.9% + 30¢) is added. Use a bank account or debit card to avoid it.</p>` : ''}
       <div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="paynow">Pay ${money(inv.amount_due)}</button></div>
-      <p class="hint" style="margin-top:12px;text-align:center"><button class="linkbtn" id="other">Use a different card or bank account</button></p>`
-    : `<p class="muted" style="margin:4px 0 14px">${data.billing?.cards === false ? 'Payment is by bank account, with no fee. Your bank is saved for autopay, so future months pay automatically.' : 'Bank transfer is preferred, and card works too. Whatever you pay with is saved for autopay, so future months pay automatically.'}</p>${feeLine(inv.amount_due)}
+      <p class="hint" style="margin-top:12px;text-align:center"><button class="linkbtn" id="other">Use a different bank account</button></p>`
+    : `<p class="muted" style="margin:4px 0 14px">Payment is by bank account, with no fee. Your bank is saved for autopay, so future months pay automatically.</p>
       <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
       <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Pay ${money(inv.amount_due)}</button></div>
       <p class="hint" style="margin-top:12px;text-align:center">Payments are processed securely by Stripe.</p>`}`, async (bg) => {
@@ -870,7 +865,7 @@ async function paySheet(inv) {
     try {
       const [st, r] = await Promise.all([loadStripe(), api('setup_start')]);
       const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
-      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account', 'card'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
       pe.on('ready', () => { $('#go', bg).disabled = false; });
       $('#go', bg).onclick = async () => {
         const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Paying…'; $('#perr', bg).textContent = '';
@@ -886,14 +881,14 @@ async function paySheet(inv) {
 }
 async function methodSheet() {
   if (viewOnly()) return;
-  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">${data.billing?.cards === false ? 'This bank account is used for autopay each month.' : 'This card or bank account is used for autopay each month.'}</p>${data.billing?.card_fee ? '<p class="hint" style="margin:0 0 12px">Credit cards add a processing fee of 2.9% + 30¢ to each payment. Bank accounts and debit cards have no fee.</p>' : ''}
+  sheet(`<h2>Payment method</h2><p class="muted" style="margin:4px 0 14px">This bank account is used for autopay each month.</p>
     <div id="pe"><div class="skel" style="height:180px"></div></div><div class="err" id="perr"></div>
     <div class="act"><button class="btn ghost" id="cx">Cancel</button><button class="btn" id="go" disabled>Save</button></div>`, async (bg) => {
     $('#cx', bg).onclick = () => bg.remove();
     try {
       const [st, r] = await Promise.all([loadStripe(), api('setup_start')]);
       const elements = st.elements({ clientSecret: r.client_secret, appearance: APPEARANCE, fonts: FONTS });
-      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account', 'card'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
+      const pe = elements.create('payment', { layout: 'tabs', paymentMethodOrder: ['us_bank_account'] }); $('#pe', bg).innerHTML = ''; pe.mount($('#pe', bg));
       pe.on('ready', () => { $('#go', bg).disabled = false; });
       $('#go', bg).onclick = async () => {
         const btn = $('#go', bg); btn.disabled = true; btn.textContent = 'Saving…'; $('#perr', bg).textContent = '';
