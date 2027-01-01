@@ -62,7 +62,9 @@ async function gather() {
   const quiet = (deals.data || []).map((d: any) => ({ ...d, days: d.last_contacted ? daysSince(d.last_contacted) : null }))
     .filter((d: any) => d.days == null || d.days >= 10).sort((a: any, b: any) => (b.days ?? 999) - (a.days ?? 999));
   const meetings = (books.data || []).map((b: any) => ({ ...b, day: ymd(new Date(b.starts_at)) })).filter((b: any) => b.day === today || b.day === tomorrow);
-  const bad = (status.data || []).filter((s: any) => !s.ok || (Date.now() - new Date(s.updated_at).getTime()) / 60e3 > (s.key === "backup" ? 36 * 60 : 30));
+  // How long each status check can go quiet before it counts as broken. Checks not listed here are ignored.
+  const LIMIT: Record<string, number> = { gmail: 30, calendar: 30, backup: 36 * 60, expenses: 26 * 60 };
+  const bad = (status.data || []).filter((s: any) => LIMIT[s.key] && (!s.ok || (Date.now() - new Date(s.updated_at).getTime()) / 60e3 > LIMIT[s.key]));
   const outreachSent = (sent.data || []).filter((s: any) => s.source === "outreach").length;
   const touches = (notes.data || []).filter((n: any) => TOUCH.includes(n.title));
   return { today, tomorrow, tasks: tasks.data || [], meetings, replies: recv.data || [], outreachSent, sentTotal: (sent.data || []).length, quiet, newDeals: newDeals.data || [], inbox: inbox.data || [], bad, touches };
@@ -92,7 +94,7 @@ function render(g: Awaited<ReturnType<typeof gather>>) {
   const leadRows = g.newDeals.map((d: any) => row(esc(d.name), esc(d.lead_source || "Website"), d.company_id ? `${HQ}/#/companies/${d.company_id}` : undefined, "New")).join("");
   const inboxRows = g.inbox.slice(0, 5).map((i: any) => row(esc(i.from_name || i.from_email), esc(i.subject || ""), `${HQ}/#/`)).join("");
   const quietRows = g.quiet.slice(0, 6).map((d: any) => row(esc(d.name), `${esc(d.stage)} &middot; ${d.days == null ? "no contact logged" : `last contact ${d.days} days ago`}${d.next_step ? ` &middot; Next: ${esc(d.next_step.slice(0, 80))}` : ""}`, d.company_id ? `${HQ}/#/companies/${d.company_id}` : undefined)).join("");
-  const alert = g.bad.length ? `<tr><td style="padding:18px 32px 0"><div style="background:#F3E1DC;border:1px solid #E0B9AE;border-radius:8px;padding:12px 14px;font:600 14px/1.45 ${SANS};color:${C.red}">${g.bad.map((b: any) => b.key === "backup" ? "Nightly backup isn't running." : b.key === "gmail" ? "Gmail is disconnected, so outreach is paused." : "Google Calendar is disconnected.").join(" ")} <a href="${HQ}" style="color:${C.red}">Open HQ</a></div></td></tr>` : "";
+  const alert = g.bad.length ? `<tr><td style="padding:18px 32px 0"><div style="background:#F3E1DC;border:1px solid #E0B9AE;border-radius:8px;padding:12px 14px;font:600 14px/1.45 ${SANS};color:${C.red}">${g.bad.map((b: any) => ({ backup: "Nightly backup isn't running.", gmail: "Gmail is disconnected, so outreach is paused.", calendar: "Google Calendar is disconnected.", expenses: "Expense filing isn't running." } as Record<string, string>)[b.key]).join(" ")} <a href="${HQ}" style="color:${C.red}">Open HQ</a></div></td></tr>` : "";
   const summary = [`${g.tasks.length} task${g.tasks.length === 1 ? "" : "s"} due`, `${g.meetings.filter((m: any) => m.day === g.today).length} meeting${g.meetings.filter((m: any) => m.day === g.today).length === 1 ? "" : "s"} today`, g.replies.length ? `${g.replies.length} repl${g.replies.length === 1 ? "y" : "ies"}` : ""].filter(Boolean).join(" &middot; ");
 
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"></head>
